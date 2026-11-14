@@ -134,7 +134,13 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
   const canEdit = useCan("editor");
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const isMd = useMediaQuery("(min-width: 768px)");
-  const { preview, startError, restart } = usePreview();
+  const { preview, startError, restart, idle, resume, markActive } = usePreview({
+    // Ended for inactivity: write what is pending and drop the frame, it loads anew on resume.
+    onIdle: () => {
+      void flushWrite();
+      setFrameLoaded(false);
+    },
+  });
   const [switching, startSwitch] = useTransition();
 
   const [doc, setDoc] = useState(() => freshDoc(name, page, pages.find((p) => p.name === name)?.status));
@@ -203,7 +209,7 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
   const dirty = doc.data !== doc.saved || doc.serverUnsaved || frameTyping;
   const saveState: SaveState = saving ? "saving" : dirty ? "dirty" : "saved";
   const previewOrigin = preview?.url ? new URL(preview.url).origin : null;
-  const frameSrc = preview?.status === "ready" && preview.url ? preview.url + doc.framePath : null;
+  const frameSrc = !idle && preview?.status === "ready" && preview.url ? preview.url + doc.framePath : null;
 
   /* ----- Talking to the preview ----- */
 
@@ -562,6 +568,7 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
     const msg = event.data as { source?: string; type?: string; [key: string]: unknown };
     if (!msg || msg.source !== "kern-preview") return;
+    markActive();
     const blockId = typeof msg.blockId === "string" ? msg.blockId : null;
     const field = typeof msg.field === "string" ? msg.field : null;
     const block = blockId ? docRef.current.data.blocks.find((b) => b.id === blockId) : undefined;
@@ -706,6 +713,8 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
           void restart();
         }}
         canRestart={canEdit}
+        idle={idle}
+        onResume={resume}
       />
       <EditorTopbar
         pages={pageList}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Monitor, RotateCw, Smartphone, Tablet } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -27,17 +27,44 @@ export const devices = [
   { value: "mobile", label: "Smartphone", icon: Smartphone, width: 390 },
 ];
 
+/** An editor tab without any input for this long ends itself; the preview stops once no active editor is left. */
+export const EDITOR_IDLE_MS = 5 * 60_000;
+const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus"] as const;
+
 /**
  * Starts the site's dev server and polls /api/status: every second until it is ready, then every 10 s.
  * Each poll says this tab is present; closing or leaving the editor sends a beacon, and the server
  * stops the preview once the last editor is gone. If it was stopped while this tab stayed open
  * (e.g. a long-hidden tab), it is started again.
+ *
+ * After EDITOR_IDLE_MS without input (here or in the preview, see `markActive`), the tab stops polling and
+ * leaves; `idle` is then true until `resume()`. Other editors that are still active keep the preview running.
  */
-export function usePreview() {
+export function usePreview({ onIdle }: { onIdle?: () => void } = {}) {
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [run, setRun] = useState(0);
   const [client] = useState(() => crypto.randomUUID());
+  const [idle, setIdle] = useState(false);
+  const lastActive = useRef(0);
+  const goIdle = useEffectEvent(() => {
+    setIdle(true);
+    onIdle?.();
+  });
+
+  useEffect(() => {
+    if (idle) return;
+    lastActive.current = Date.now();
+    const mark = () => (lastActive.current = Date.now());
+    for (const type of ACTIVITY_EVENTS) addEventListener(type, mark, { passive: true });
+    const check = setInterval(() => {
+      if (Date.now() - lastActive.current > EDITOR_IDLE_MS) goIdle();
+    }, 10_000);
+    return () => {
+      for (const type of ACTIVITY_EVENTS) removeEventListener(type, mark);
+      clearInterval(check);
+    };
+  }, [idle]);
 
   useEffect(() => {
     const leave = () => navigator.sendBeacon("/api/preview/leave", client);
@@ -49,6 +76,10 @@ export function usePreview() {
   }, [client]);
 
   useEffect(() => {
+    if (idle) {
+      navigator.sendBeacon("/api/preview/leave", client);
+      return;
+    }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let status: PreviewState["status"] = "starting";
@@ -90,7 +121,7 @@ export function usePreview() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [run, client]);
+  }, [run, client, idle]);
 
   const restart = async () => {
     setStartError(null);
@@ -104,7 +135,15 @@ export function usePreview() {
     setRun((n) => n + 1);
   };
 
-  return { preview, startError, restart };
+  /** Input inside the preview iframe, which the window's own listeners don't see. */
+  const markActive = () => (lastActive.current = Date.now());
+  const resume = () => {
+    setStartError(null);
+    setPreview((p) => (p ? { ...p, status: "starting", error: null } : p));
+    setIdle(false);
+  };
+
+  return { preview, startError, restart, idle, resume, markActive };
 }
 
 function LogTail({ lines }: { lines: string[] }) {
@@ -135,6 +174,8 @@ export function PreviewLoader({
   title,
   onRestart,
   canRestart,
+  idle,
+  onResume,
 }: {
   preview: PreviewState | null;
   startError: string | null;
@@ -143,7 +184,30 @@ export function PreviewLoader({
   title?: string;
   onRestart: () => void;
   canRestart: boolean;
+  /** Ended after a while without input (see usePreview). */
+  idle?: boolean;
+  onResume?: () => void;
 }) {
+  if (idle) {
+    return (
+      <EditorLoader
+        visible
+        title="Editor beendet"
+        detail={`Nach ${EDITOR_IDLE_MS / 60_000} Minuten ohne Aktivität wurde die Vorschau angehalten. Deine Änderungen bleiben erhalten.`}
+        hideBar
+      >
+        <div className="flex gap-3">
+          <Link href="/pages" className={buttonStyles({ variant: "secondary" })}>
+            Zurück zu den Seiten
+          </Link>
+          <Button onClick={onResume}>
+            <RotateCw />
+            Weiter bearbeiten
+          </Button>
+        </div>
+      </EditorLoader>
+    );
+  }
   const failed = Boolean(startError) || preview?.status === "error";
   if (failed) {
     return (

@@ -407,5 +407,15 @@
     }
   } catch {}
 
+  /* Input here doesn't reach the editor's window: report it (at most every 30 s) so the editor doesn't end for inactivity. */
+  let lastActivity = 0;
+  const activity = () => {
+    const now = Date.now();
+    if (now - lastActivity < 30_000) return;
+    lastActivity = now;
+    send("activity", {});
+  };
+  for (const type of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) addEventListener(type, activity, { passive: true, capture: true });
+
   send("ready", { path: location.pathname, title: document.title });
 })();
