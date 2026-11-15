@@ -19,9 +19,9 @@ import {
   Search,
 } from "lucide-react";
 import { PageSpeedView, PositionsView } from "@/components/seo/google-views";
-import { Button } from "@/components/ui/button";
+import { Button, buttonStyles } from "@/components/ui/button";
 import { Description, Field, Input, Label } from "@/components/ui/field";
-import { Tooltip } from "@/components/ui/overlay";
+import { Popover, PopoverContent, PopoverTrigger, Tooltip } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
 import {
   scoreSeo,
@@ -151,49 +151,25 @@ const toneText: Record<SeoStatus, string> = {
   improve: "text-warning",
   problem: "text-danger",
 };
-const toneSoft: Record<SeoStatus, string> = {
-  good: "bg-success-soft text-success",
-  improve: "bg-warning-soft text-warning",
-  problem: "bg-danger-soft text-danger",
-};
 const toneStroke: Record<SeoStatus, string> = {
   good: "stroke-success",
   improve: "stroke-warning",
   problem: "stroke-danger",
 };
 
-/** Small score pill for the sidebar tab. */
-export function SeoScoreBadge({ seo }: { seo: SeoState }) {
-  if (!seo.report)
-    return seo.loading ? (
-      <Loader2 className="size-3.5 animate-spin text-muted" />
-    ) : null;
-  const tone = scoreTone(seo.report.score);
-  return (
-    <span
-      className={cn(
-        "rounded-full px-2 text-xs leading-5 font-semibold tabular-nums",
-        toneSoft[tone],
-      )}
-    >
-      {seo.report.score}
-    </span>
-  );
-}
-
-function ScoreRing({ score }: { score: number }) {
+function ScoreRing({ score, small }: { score: number; small?: boolean }) {
   const tone = scoreTone(score);
   const r = 20;
   const c = 2 * Math.PI * r;
   return (
-    <div className="relative size-12 shrink-0">
-      <svg viewBox="0 0 48 48" className="size-12 -rotate-90">
+    <div className={cn("relative shrink-0", small ? "size-8" : "size-12")}>
+      <svg viewBox="0 0 48 48" className={cn("-rotate-90", small ? "size-8" : "size-12")}>
         <circle
           cx="24"
           cy="24"
           r={r}
           fill="none"
-          strokeWidth="4.5"
+          strokeWidth={small ? 5 : 4.5}
           className="stroke-subtle"
         />
         <circle
@@ -201,7 +177,7 @@ function ScoreRing({ score }: { score: number }) {
           cy="24"
           r={r}
           fill="none"
-          strokeWidth="4.5"
+          strokeWidth={small ? 5 : 4.5}
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c * (1 - score / 100)}
@@ -211,7 +187,7 @@ function ScoreRing({ score }: { score: number }) {
           )}
         />
       </svg>
-      <span className="absolute inset-0 flex items-center justify-center text-[15px] font-semibold tabular-nums">
+      <span className={cn("absolute inset-0 flex items-center justify-center font-semibold tabular-nums", small ? "text-xs" : "text-[15px]")}>
         {score}
       </span>
     </div>
@@ -512,7 +488,7 @@ export function SeoPanel({
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-5">
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-5">
       <div className="flex items-center gap-3">
         {report ? (
           <ScoreRing score={report.score} />
@@ -634,5 +610,54 @@ export function SeoPanel({
       <PositionSection keyword={seo.keyword} />
       <SpeedSection name={name} />
     </div>
+  );
+}
+
+/** SEO in the editor's top bar: the score as a ring, the full rating in a popover. */
+export function SeoButton({
+  seo,
+  name,
+  canEdit,
+  onTarget,
+}: {
+  seo: SeoState;
+  name: string;
+  canEdit: boolean;
+  onTarget: (target: SeoTarget) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const score = seo.report?.score;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip label="SEO-Bewertung">
+        <PopoverTrigger
+          aria-label={score === undefined ? "SEO-Bewertung" : `SEO-Bewertung: ${score} von 100`}
+          className={buttonStyles({
+            variant: "ghost",
+            className: cn("gap-2 px-2 sm:pr-3", open && "bg-subtle"),
+          })}
+        >
+          {score !== undefined ? (
+            <ScoreRing score={score} small />
+          ) : (
+            <span className="flex size-8 items-center justify-center">
+              <Loader2 className="size-4 animate-spin text-muted" />
+            </span>
+          )}
+          <span className="text-sm font-medium max-sm:hidden">SEO</span>
+        </PopoverTrigger>
+      </Tooltip>
+      <PopoverContent className="flex max-h-[min(44rem,calc(100dvh-5.5rem))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col">
+        <SeoPanel
+          seo={seo}
+          name={name}
+          canEdit={canEdit}
+          onTarget={(target) => {
+            setOpen(false);
+            onTarget(target);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

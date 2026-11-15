@@ -74,6 +74,7 @@ export function EditorTopbar({
   onDiscard,
   onLeave,
   assistant,
+  seo,
 }: {
   pages: PageSummary[];
   name: string;
@@ -101,6 +102,8 @@ export function EditorTopbar({
   onLeave: () => void;
   /** The AI assistant toggle; null when the user has no access. */
   assistant: { open: boolean; busy: boolean; onToggle: () => void } | null;
+  /** The SEO score button with its popover. */
+  seo?: React.ReactNode;
 }) {
   const isMac = useIsMac();
   const mod = isMac ? "⌘" : "Strg+";
@@ -153,6 +156,7 @@ export function EditorTopbar({
       <span className="flex-1 md:hidden" />
 
       <div className="flex items-center gap-2">
+        {seo}
         {assistant && <AssistantButton active={assistant.open} busy={assistant.busy} onClick={assistant.onToggle} />}
         {/* Wide screens: every tool in the bar. */}
         <div className="flex items-center gap-2 max-xl:hidden">

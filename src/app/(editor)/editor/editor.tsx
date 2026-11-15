@@ -19,7 +19,7 @@ import { AssistantPanel, useAssistantChat, type AssistantContext } from "./assis
 import { NewPageDialog } from "./page-picker";
 import { blockSummary, changedLeaves, fieldLabel, fieldTypesFor, getAt, newBlockId, samePath, setAt, typeAt } from "./paths";
 import { PreviewFrame, PreviewLoader, usePreview } from "./preview";
-import { useSeo } from "./seo-panel";
+import { SeoButton, useSeo } from "./seo-panel";
 import { GlobalDialog } from "./global-dialog";
 import { EditorSidebar, SidebarDrawer, type SidebarTab } from "./sidebar";
 import { EditorTopbar, type SaveState } from "./topbar";
@@ -658,7 +658,9 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
   const pickValue = pickBlock && imagePick ? getAt(pickBlock, imagePick.field) : undefined;
   const pageList = pages.map((p) => (p.name === name ? { ...p, title: data.title, path: data.path, status: dirty ? "unsaved" : p.status } : p)) as PageSummary[];
 
+  // A check in the SEO popover was clicked: show where it can be fixed.
   const showSeoTarget = (target: SeoTarget) => {
+    if (!isDesktop) setDrawerOpen(true);
     if (target.kind === "block") {
       selectBlock(target.blockId);
       setTab("properties");
@@ -671,9 +673,6 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     tab,
     onTabChange: setTab,
     page: data,
-    pageName: name,
-    seo,
-    onSeoTarget: showSeoTarget,
     defs,
     blockDefs,
     marks: config.marks,
@@ -742,6 +741,7 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
         onDiscard={() => void discardChanges()}
         onLeave={() => (dirty ? setGuard({ kind: "leave" }) : void leave())}
         assistant={kern.assistant ? { open: assistantOpen, busy: assistant.busy, onToggle: () => setAssistantOpen((v) => !v) } : null}
+        seo={<SeoButton seo={seo} name={name} canEdit={canEdit} onTarget={showSeoTarget} />}
       />
       <div className="relative flex min-h-0 flex-1">
         {isDesktop ? (
