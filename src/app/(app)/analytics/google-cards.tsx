@@ -30,6 +30,8 @@ import { getWorkspace } from "@/server/sites";
 
 const MAX_KEYWORDS = 10;
 
+type Phrase = { phrase: string; pages: string[]; note?: string };
+
 function Head({ title, note }: { title: string; note: string }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -65,7 +67,7 @@ const SPEED = {
 };
 const FOUND = {
   title: "Wo steht die Firma bei Google?",
-  note: "Platz in der Google-Suche und bei Google Maps für die Fokus-Suchphrasen der Seiten.",
+  note: "Platz in der Google-Suche und bei Google Maps für den Firmennamen, die Branche und die Fokus-Suchphrasen der Seiten.",
 };
 
 async function SpeedCard({ url }: { url: string }) {
@@ -103,7 +105,7 @@ async function FoundCard({
   ]);
   const titles = new Map(pages.map((p) => [p.name, p.title]));
   // One search per phrase, even when several pages share it; pages that no longer exist drop out.
-  const phrases = new Map<string, { phrase: string; pages: string[] }>();
+  const phrases = new Map<string, Phrase>();
   for (const k of keywords) {
     const title = titles.get(k.page);
     if (!title) continue;
@@ -112,32 +114,59 @@ async function FoundCard({
     entry.pages.push(title);
     phrases.set(key, entry);
   }
-  const list = [...phrases.values()].slice(0, MAX_KEYWORDS);
+  const focus = [...phrases.values()].slice(0, MAX_KEYWORDS);
 
   const maps = mapsEnabled();
   const serper = serperEnabled();
-  const none = Promise.resolve(null);
-  const [business, searchRanks, mapsRanks] = await Promise.all([
-    maps
-      ? mapsBusiness(siteName, liveUrl).then(
-          (place) => ({ place, error: null }),
-          (e: Error) => ({ place: null, error: e.message }),
-        )
-      : null,
-    Promise.allSettled(
-      list.map((p) => (serper ? searchRank(p.phrase, liveUrl) : none)),
-    ),
-    Promise.allSettled(
-      list.map((p) => (maps ? mapsRank(p.phrase, liveUrl) : none)),
-    ),
+  const rank = (phrase: string) =>
+    Promise.allSettled([
+      serper ? searchRank(phrase, liveUrl) : null,
+      maps ? mapsRank(phrase, liveUrl) : null,
+    ]);
+
+  // Checked without any setup, like a customer would search: the company name and, once Google
+  // knows the business, its category and town ("Trockenbauunternehmen Hamburg").
+  const business = maps
+    ? mapsBusiness(siteName, liveUrl).then(
+        (place) => ({ place, error: null }),
+        (e: Error) => ({ place: null, error: e.message }),
+      )
+    : Promise.resolve(null);
+  const automatic = business.then((b) => {
+    const list: Phrase[] = [
+      { phrase: siteName, pages: [], note: "Firmenname" },
+    ];
+    const place = b?.place;
+    if (place?.category && place.city) {
+      list.push({
+        phrase: `${place.category} ${place.city}`,
+        pages: [],
+        note: "Branche und Ort laut Google-Profil",
+      });
+    }
+    return list.filter((p) => !phrases.has(p.phrase.toLowerCase()));
+  });
+
+  const [resolved, rows] = await Promise.all([
+    business,
+    Promise.all([
+      automatic.then((list) =>
+        Promise.all(
+          list.map(async (p) => ({ ...p, ranks: await rank(p.phrase) })),
+        ),
+      ),
+      Promise.all(
+        focus.map(async (p) => ({ ...p, ranks: await rank(p.phrase) })),
+      ),
+    ]).then(([a, f]) => [...a, ...f]),
   ]);
-  const place = business?.place ?? null;
+  const place = resolved?.place ?? null;
 
   return (
     <Card className="flex flex-col gap-4 px-5 py-4">
       <Head {...FOUND} />
-      {business?.error && (
-        <p className="text-sm text-danger">{business.error}</p>
+      {resolved?.error && (
+        <p className="text-sm text-danger">{resolved.error}</p>
       )}
       {place && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl bg-subtle/60 px-4 py-3">
@@ -160,7 +189,7 @@ async function FoundCard({
           )}
         </div>
       )}
-      {business && !business.error && !place && (
+      {resolved && !resolved.error && !place && (
         <p className="text-sm text-muted">
           Kein Google-Unternehmensprofil gefunden, das auf diese Website
           verlinkt. Ohne Profil mit eingetragener Website erscheint die Firma
@@ -168,36 +197,37 @@ async function FoundCard({
         </p>
       )}
 
-      {list.length === 0 ? (
-        <p className="text-sm text-muted">
-          Noch keine Fokus-Suchphrasen. Lege sie im Editor im Tab „SEO“ für die
-          wichtigsten Seiten fest, z. B. „Friseur Kreuzberg“.
-        </p>
-      ) : (
-        <div className="flex flex-col">
-          <div className="flex items-center gap-2 pb-1.5 text-xs font-medium text-muted">
-            <span className="min-w-0 flex-1">Suchphrase</span>
-            {serper && <span className="w-20 text-center">Suche</span>}
-            {maps && <span className="w-20 text-center">Maps</span>}
-          </div>
-          <ul className="flex flex-col">
-            {list.map((p, i) => (
-              <li
-                key={p.phrase}
-                className="flex items-center gap-2 border-t border-border py-2.5 text-[15px]"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">„{p.phrase}“</span>
-                  <span className="truncate text-sm text-muted">
-                    {p.pages.join(", ")}
-                  </span>
-                </span>
-                {serper && <RankBadge result={searchRanks[i]} />}
-                {maps && <RankBadge result={mapsRanks[i]} />}
-              </li>
-            ))}
-          </ul>
+      <div className="flex flex-col">
+        <div className="flex items-center gap-2 pb-1.5 text-xs font-medium text-muted">
+          <span className="min-w-0 flex-1">Suchphrase</span>
+          {serper && <span className="w-20 text-center">Suche</span>}
+          {maps && <span className="w-20 text-center">Maps</span>}
         </div>
+        <ul className="flex flex-col">
+          {rows.map((p) => (
+            <li
+              key={p.phrase}
+              className="flex items-center gap-2 border-t border-border py-2.5 text-[15px]"
+            >
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">„{p.phrase}“</span>
+                <span className="truncate text-sm text-muted">
+                  {p.note ?? p.pages.join(", ")}
+                </span>
+              </span>
+              {serper && <RankBadge result={p.ranks[0]} />}
+              {maps && <RankBadge result={p.ranks[1]} />}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {focus.length === 0 && (
+        <p className="text-sm text-muted">
+          Weitere Suchphrasen kommen dazu, sobald im Editor im Tab „SEO“
+          Fokus-Suchphrasen für die wichtigsten Seiten festgelegt sind, z. B.
+          „Friseur Kreuzberg“.
+        </p>
       )}
     </Card>
   );

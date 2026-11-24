@@ -21,7 +21,16 @@ export type PageSpeed = {
   field: { lcp: Vital | null; inp: Vital | null; cls: Vital | null; origin: boolean } | null;
 };
 
-export type MapsPlace = { name: string; address: string | null; rating: number | null; reviews: number; mapsUrl: string | null };
+export type MapsPlace = {
+  name: string;
+  address: string | null;
+  rating: number | null;
+  reviews: number;
+  mapsUrl: string | null;
+  /** Google's category of the business, e.g. "Trockenbauunternehmen". */
+  category: string | null;
+  city: string | null;
+};
 
 export type MapsRank = {
   query: string;
@@ -176,9 +185,11 @@ type Place = {
   rating?: number;
   userRatingCount?: number;
   googleMapsUri?: string;
+  primaryTypeDisplayName?: { text?: string };
+  addressComponents?: { longText?: string; types?: string[] }[];
 };
 
-const FIELDS = "places.displayName,places.formattedAddress,places.websiteUri,places.rating,places.userRatingCount,places.googleMapsUri,nextPageToken";
+const FIELDS = "places.displayName,places.formattedAddress,places.websiteUri,places.rating,places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,places.addressComponents,nextPageToken";
 /** One page of 20 results: that is what people scroll through on Maps, and each page is billed. */
 const PAGES = 1;
 
@@ -210,6 +221,8 @@ const toPlace = (p: Place): MapsPlace => ({
   rating: p.rating ?? null,
   reviews: p.userRatingCount ?? 0,
   mapsUrl: p.googleMapsUri ?? null,
+  category: p.primaryTypeDisplayName?.text ?? null,
+  city: p.addressComponents?.find((c) => c.types?.includes("locality"))?.longText ?? p.addressComponents?.find((c) => c.types?.includes("postal_town"))?.longText ?? null,
 });
 
 function isHost(url: string | null | undefined, host: string) {
