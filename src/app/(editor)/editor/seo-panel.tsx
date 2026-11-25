@@ -163,7 +163,8 @@ function ScoreRing({ score, small }: { score: number; small?: boolean }) {
   const c = 2 * Math.PI * r;
   return (
     <div className={cn("relative shrink-0", small ? "size-8" : "size-12")}>
-      <svg viewBox="0 0 48 48" className={cn("-rotate-90", small ? "size-8" : "size-12")}>
+      {/* size-full! beats the button's [&_svg]:size-5 when the ring sits inside the top bar button. */}
+      <svg viewBox="0 0 48 48" className="size-full! -rotate-90">
         <circle
           cx="24"
           cy="24"
@@ -187,7 +188,7 @@ function ScoreRing({ score, small }: { score: number; small?: boolean }) {
           )}
         />
       </svg>
-      <span className={cn("absolute inset-0 flex items-center justify-center font-semibold tabular-nums", small ? "text-xs" : "text-[15px]")}>
+      <span className={cn("absolute inset-0 flex items-center justify-center font-semibold tabular-nums", small ? (score >= 100 ? "text-[10px]" : "text-xs") : "text-[15px]")}>
         {score}
       </span>
     </div>
