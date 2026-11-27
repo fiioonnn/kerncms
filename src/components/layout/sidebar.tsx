@@ -58,7 +58,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <>
       {/* Brand */}
-      <div className="flex h-16 items-center px-6">
+      <div className="flex items-center gap-3 px-6 py-5">
         <Link href="/" onClick={onNavigate} aria-label="kerncms, zur Übersicht" className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent">
           <Logo />
         </Link>
