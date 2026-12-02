@@ -484,10 +484,20 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
       router.replace("/editor");
       return;
     }
-    if (docRef.current.name !== target) return;
+    const current = docRef.current;
+    if (current.name !== target) return;
+    const next = result.data.page;
+    if (JSON.stringify(next) === JSON.stringify(current.data)) return;
     lastEdit.current = null;
-    apply(freshDoc(target, result.data.page, result.data.unsaved ? "unsaved" : "draft"));
-    setSelectedId(result.data.page.blocks.find((b) => b.id === selectedRef.current)?.id ?? result.data.page.blocks[0]?.id ?? null);
+    // One undo step for everything the assistant changed in this page; undo writes the old version back to the draft.
+    apply({
+      ...current,
+      data: next,
+      past: [...current.past, current.data].slice(-HISTORY_LIMIT),
+      future: [],
+      framePath: next.path,
+    });
+    setSelectedId(next.blocks.find((b) => b.id === selectedRef.current)?.id ?? next.blocks[0]?.id ?? null);
     setRevision((n) => n + 1);
   };
 
