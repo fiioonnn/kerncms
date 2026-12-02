@@ -38,7 +38,8 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/site-icon/[
   if (!hit || Date.now() - hit.at > 10 * 60_000) {
     let icon: Icon = null;
     for (const [file, type] of CANDIDATES) {
-      const body = await showBlob(site.repoPath, site.branch, file);
+      // The clone is the whole repository; a monorepo site lives in its folder.
+      const body = await showBlob(site.repoPath, site.branch, site.rootDir ? `${site.rootDir}/${file}` : file);
       if (body?.length) {
         icon = { body, type };
         break;

@@ -92,6 +92,11 @@ export const sites = pgTable("sites", {
   githubInstallationId: text(),
   /** Absolute path of the git repository (for GitHub sites: the CMS's own bare clone). */
   repoPath: text().notNull(),
+  /**
+   * Folder of the site inside the repository: "" for the repository root, otherwise a top-level folder
+   * (monorepo with several websites). Content paths in kern.config.yaml are relative to this folder.
+   */
+  rootDir: text().notNull().default(""),
   lastSyncedAt: timestamp(),
   liveUrl: text(),
   /** Live branch, from kern.config.yaml `branch`. */

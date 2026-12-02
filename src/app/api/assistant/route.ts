@@ -123,7 +123,7 @@ export async function POST(request: Request) {
           emit({ type: "error", message: "Die Änderungen konnten nicht gespeichert werden. Sie liegen ungespeichert im Entwurf." });
         }
         const changed = startSha
-          ? (await git(ws.dir, ["diff", "--name-only", startSha, DRAFT_BRANCH]).catch(() => "")).split("\n").filter(Boolean)
+          ? (await git(ws.dir, ["diff", "--name-only", "--relative", startSha, DRAFT_BRANCH]).catch(() => "")).split("\n").filter(Boolean)
           : [];
         const files = [...new Set([...saved, ...touched, ...changed])].sort();
         const sha = lastCommit;

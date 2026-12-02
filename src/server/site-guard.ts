@@ -15,7 +15,7 @@ export async function loadSiteOrReason<T>(load: () => Promise<T>) {
     const ctx = await getSiteContext();
     // The draft lost its config but the live branch has one: offer to start the draft again from live.
     const canReset =
-      error instanceof ConfigError && hasRole(ctx.role, "admin") && (await showFile(ctx.site.repoPath, ctx.site.branch, CONFIG_FILE)) !== null;
+      error instanceof ConfigError && hasRole(ctx.role, "admin") && (await showFile(ctx.site.repoPath, ctx.site.branch, ctx.site.rootDir ? `${ctx.site.rootDir}/${CONFIG_FILE}` : CONFIG_FILE)) !== null;
     return {
       ok: false as const,
       unavailable: {

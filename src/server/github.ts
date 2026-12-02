@@ -12,6 +12,25 @@ import { decrypt } from "./crypto";
 import { CONFIG_FILE } from "./config";
 import { DATA_DIR, DRAFT_BRANCH, git, showFile } from "./git";
 
+/** Top-level folder names that can hold a site (and be part of a branch name). */
+const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function validRootDir(folder: string) {
+  return folder === "" || (FOLDER.test(folder) && !folder.endsWith(".lock") && !folder.includes(".."));
+}
+
+/**
+ * The draft branch on GitHub. Locally every site has its own clone with its own kern/draft; sites in
+ * the same repository (monorepo folders) need separate names on GitHub so they don't overwrite each other.
+ */
+export function remoteDraftBranch(site: Pick<Site, "rootDir">) {
+  return site.rootDir ? `kern/sites/${site.rootDir}/draft` : DRAFT_BRANCH;
+}
+
+function configPath(rootDir: string) {
+  return rootDir ? `${rootDir}/${CONFIG_FILE}` : CONFIG_FILE;
+}
+
 /* ---------- App credentials ---------- */
 
 export type GithubAppConfig = { appId: string; slug: string; name: string; privateKey: string; clientId: string; owner: string | null };
@@ -94,20 +113,54 @@ export async function listBranches(installationId: string, fullName: string) {
   const octokit = await installationOctokit(installationId);
   const [owner, repo] = fullName.split("/");
   const branches = await octokit.paginate(octokit.repos.listBranches, { owner, repo, per_page: 100 });
-  return branches.map((b) => b.name).filter((name) => name !== DRAFT_BRANCH);
+  return branches.map((b) => b.name).filter((name) => !name.startsWith("kern/"));
 }
 
-/** Reads kern.config.yaml straight from GitHub, before anything is cloned. */
-export async function readRemoteConfig(installationId: string, fullName: string, branch: string) {
-  const octokit = await installationOctokit(installationId);
+async function remoteFile(octokit: Octokit, fullName: string, branch: string, file: string) {
   const [owner, repo] = fullName.split("/");
   try {
-    const { data } = await octokit.repos.getContent({ owner, repo, path: "kern.config.yaml", ref: branch });
-    if (Array.isArray(data) || data.type !== "file") throw new Error();
+    const { data } = await octokit.repos.getContent({ owner, repo, path: file, ref: branch });
+    if (Array.isArray(data) || data.type !== "file") return null;
     return Buffer.from(data.content, "base64").toString("utf8");
   } catch {
-    throw new Error(`In ${fullName} fehlt kern.config.yaml auf dem Branch ${branch}.`);
+    return null;
   }
+}
+
+/** Reads kern.config.yaml (of the repository root or a top-level folder) straight from GitHub, before anything is cloned. */
+export async function readRemoteConfig(installationId: string, fullName: string, branch: string, rootDir = "") {
+  const source = await remoteFile(await installationOctokit(installationId), fullName, branch, configPath(rootDir));
+  if (source === null) throw new Error(`In ${fullName} fehlt ${configPath(rootDir)} auf dem Branch ${branch}.`);
+  return source;
+}
+
+/**
+ * Websites in a repository: kern.config.yaml in the root and/or in top-level folders (monorepo).
+ * Returns the folder ("" = root) and the config source of each.
+ */
+export async function findRemoteSites(installationId: string, fullName: string, branch: string) {
+  const octokit = await installationOctokit(installationId);
+  const [owner, repo] = fullName.split("/");
+  let entries: { name: string; type: string }[];
+  try {
+    const { data } = await octokit.repos.getContent({ owner, repo, path: "", ref: branch });
+    entries = Array.isArray(data) ? data : [];
+  } catch {
+    throw new Error(`${fullName} hat keinen Branch ${branch} oder ist leer.`);
+  }
+  const folders = entries
+    .filter((e) => e.type === "dir" && validRootDir(e.name) && !e.name.startsWith(".") && e.name !== "node_modules")
+    .map((e) => e.name)
+    .slice(0, 60);
+  const candidates = [...(entries.some((e) => e.type === "file" && e.name === CONFIG_FILE) ? [""] : []), ...folders];
+  const found = await Promise.all(
+    candidates.map(async (rootDir) => ({ rootDir, source: await remoteFile(octokit, fullName, branch, configPath(rootDir)) })),
+  );
+  const sitesFound = found.filter((f): f is { rootDir: string; source: string } => f.source !== null);
+  if (sitesFound.length === 0) {
+    throw new Error(`In ${fullName} fehlt ${CONFIG_FILE} auf dem Branch ${branch}, weder im Hauptordner noch in einem Ordner der ersten Ebene.`);
+  }
+  return sitesFound;
 }
 
 /* ---------- Git over HTTPS with the installation token ---------- */
@@ -162,11 +215,11 @@ export async function fetchRemote(site: Site) {
   }
   // A draft pushed earlier (e.g. from another CMS instance) is picked up if we have none, but only if it
   // has a kern.config.yaml: an old draft from before the site was set up for kerncms would hide the config.
-  const remoteDraft = `refs/remotes/origin/${DRAFT_BRANCH}`;
+  const remoteDraft = `refs/remotes/origin/${remoteDraftBranch(site)}`;
   if (
     !(await refExists(site.repoPath, `refs/heads/${DRAFT_BRANCH}`)) &&
     (await refExists(site.repoPath, remoteDraft)) &&
-    (await showFile(site.repoPath, remoteDraft, CONFIG_FILE)) !== null
+    (await showFile(site.repoPath, remoteDraft, configPath(site.rootDir))) !== null
   ) {
     await git(site.repoPath, ["update-ref", `refs/heads/${DRAFT_BRANCH}`, remoteDraft]);
   }
@@ -174,7 +227,7 @@ export async function fetchRemote(site: Site) {
 }
 
 export async function pushBranches(site: Site, branches: string[], opts: { force?: boolean } = {}) {
-  const refspecs = branches.map((b) => `${opts.force ? "+" : ""}refs/heads/${b}:refs/heads/${b}`);
+  const refspecs = branches.map((b) => `${opts.force ? "+" : ""}refs/heads/${b}:refs/heads/${b === DRAFT_BRANCH ? remoteDraftBranch(site) : b}`);
   await remoteGit(site, ["push", "-q", "origin", ...refspecs]);
 }
 

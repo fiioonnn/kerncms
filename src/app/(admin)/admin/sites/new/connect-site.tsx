@@ -28,7 +28,8 @@ import { ErrorNote, OpenSiteButton } from "../../_components/shared";
 type Installation = { id: string; account: string; type: string };
 type CustomerOption = { value: string; label: string; email: string };
 type Repo = Extract<Awaited<ReturnType<typeof githubRepos>>, { ok: true }>["data"][number];
-type Summary = Extract<Awaited<ReturnType<typeof inspectGithubRepo>>, { ok: true }>["data"];
+type Found = Extract<Awaited<ReturnType<typeof inspectGithubRepo>>, { ok: true }>["data"][number];
+type Summary = NonNullable<Found["summary"]>;
 type Connected = { id: string; name: string; customerId: string | null };
 
 const NONE = "__none";
@@ -143,7 +144,9 @@ function GithubFlow({
   const [repo, setRepo] = useState<Repo | null>(null);
   const [branches, setBranches] = useState<string[] | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
-  const [summary, setSummary] = useState<Summary | null>(null);
+  /** Websites found in the repository (root and/or top-level folders) and the one picked. */
+  const [found, setFound] = useState<Found[] | null>(null);
+  const [rootDir, setRootDir] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState(initialCustomer ?? NONE);
   const [checking, startCheck] = useTransition();
@@ -179,7 +182,7 @@ function GithubFlow({
     setRepo(null);
     setBranches(null);
     setBranch(null);
-    setSummary(null);
+    setFound(null);
     setError(null);
     void loadRepos(id);
   }
@@ -189,7 +192,7 @@ function GithubFlow({
     setRepo(next);
     setBranch(next.defaultBranch);
     setBranches(null);
-    setSummary(null);
+    setFound(null);
     setError(null);
     const ticket = ++request.current;
     const result = await githubBranches(installationId, next.fullName);
@@ -204,11 +207,13 @@ function GithubFlow({
   function check() {
     if (!installationId || !repo || !branch) return;
     setError(null);
-    setSummary(null);
+    setFound(null);
     startCheck(async () => {
       const result = await inspectGithubRepo(installationId, repo.fullName, branch);
-      if (result.ok) setSummary(result.data);
-      else setError(result.error);
+      if (!result.ok) return setError(result.error);
+      setFound(result.data);
+      // Preselect the first website that can still be connected.
+      setRootDir((result.data.find((f) => f.summary && !f.connectedAs) ?? result.data[0]).rootDir);
     });
   }
 
@@ -217,7 +222,7 @@ function GithubFlow({
     setError(null);
     const customer = customerId === NONE ? null : customerId;
     startConnect(async () => {
-      const result = await connectGithubRepository({ installationId, repo: repo.fullName, branch, customerId: customer });
+      const result = await connectGithubRepository({ installationId, repo: repo.fullName, branch, rootDir: rootDir ?? "", customerId: customer });
       if (result.ok) onConnected({ ...result.data, customerId: customer });
       else setError(result.error);
     });
@@ -254,6 +259,7 @@ function GithubFlow({
   const q = query.trim().toLowerCase();
   const visible = repos?.filter((r) => !q || r.fullName.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q)) ?? [];
   const busy = checking || connecting;
+  const selected = found?.find((f) => f.rootDir === rootDir) ?? null;
 
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
@@ -335,7 +341,13 @@ function GithubFlow({
                         {r.description && <span className="truncate text-sm text-muted">{r.description}</span>}
                       </span>
                       <span suppressHydrationWarning className="hidden shrink-0 text-right text-sm text-muted sm:block">
-                        {r.connected ? <Badge tone="accent">Schon verbunden</Badge> : r.updatedAt ? `Push ${formatWhen(r.updatedAt)}` : null}
+                        {r.connected ? (
+                          <Badge tone="accent">Schon verbunden</Badge>
+                        ) : r.connectedFolders > 0 ? (
+                          <Badge tone="accent">{r.connectedFolders === 1 ? "1 Ordner verbunden" : `${r.connectedFolders} Ordner verbunden`}</Badge>
+                        ) : r.updatedAt ? (
+                          `Push ${formatWhen(r.updatedAt)}`
+                        ) : null}
                       </span>
                     </button>
                   );
@@ -364,7 +376,7 @@ function GithubFlow({
             value={branch}
             onValueChange={(b) => {
               setBranch(b);
-              setSummary(null);
+              setFound(null);
               setError(null);
             }}
             disabled={!repo || branches === null || busy}
@@ -374,10 +386,15 @@ function GithubFlow({
             Prüfen
           </Button>
 
-          {summary && <SummaryList summary={summary} />}
+          {found && (found.length > 1 || found[0].rootDir) && (
+            <SitePicker found={found} value={rootDir} onChange={setRootDir} disabled={busy} />
+          )}
+          {selected?.summary && <SummaryList summary={selected.summary} />}
+          {selected?.error && <ErrorNote>{selected.error}</ErrorNote>}
+          {selected?.connectedAs && <ErrorNote>Dieser Ordner ist schon als „{selected.connectedAs}“ verbunden.</ErrorNote>}
           {error && <ErrorNote>{error}</ErrorNote>}
 
-          {summary && (
+          {selected?.summary && !selected.connectedAs && (
             <ConnectFooter
               customers={customers}
               customerId={customerId}
@@ -390,6 +407,48 @@ function GithubFlow({
           )}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+/** Websites found in one repository: the root and/or top-level folders of a monorepo. */
+function SitePicker({ found, value, onChange, disabled }: { found: Found[]; value: string | null; onChange: (rootDir: string) => void; disabled: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[15px] font-medium">
+        {found.length === 1 ? "Website im Ordner" : `${found.length} Websites in diesem Repository`}
+      </span>
+      <div role="radiogroup" aria-label="Website" className="overflow-hidden rounded-xl border border-border">
+        {found.map((f) => {
+          const selected = f.rootDir === value;
+          return (
+            <button
+              key={f.rootDir}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={disabled}
+              onClick={() => onChange(f.rootDir)}
+              className={cn(
+                "flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition-colors outline-none last:border-0 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset",
+                selected ? "bg-accent-soft" : "hover:bg-subtle/60",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn("flex size-5 shrink-0 items-center justify-center rounded-full border-2", selected ? "border-accent" : "border-border-strong")}
+              >
+                {selected && <span className="size-2.5 rounded-full bg-accent" />}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col leading-snug">
+                <span className="truncate font-medium">{f.summary?.name ?? "Konfiguration fehlerhaft"}</span>
+                <span className="truncate font-mono text-xs text-muted">{f.rootDir ? `${f.rootDir}/` : "Hauptordner"}</span>
+              </span>
+              {f.connectedAs && <Badge tone="accent">Verbunden</Badge>}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

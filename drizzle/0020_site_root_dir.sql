@@ -1,0 +1,1 @@
+ALTER TABLE "sites" ADD COLUMN "root_dir" text DEFAULT '' NOT NULL;

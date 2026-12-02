@@ -14,7 +14,7 @@ import { requireUser, type SessionUser } from "./auth";
 import { hostCustomer } from "./custom-domains";
 import { CONFIG_FILE, loadConfig, parseConfig } from "./config";
 import { ensureWorktree, followLiveSoon, isGitRepo, showFile } from "./git";
-import { cloneDir, readRemoteConfig, syncSoon } from "./github";
+import { cloneDir, readRemoteConfig, syncSoon, validRootDir } from "./github";
 import { RESTART_FILES, restartPreviewFor } from "./preview";
 import { cleanupSoon } from "./storage";
 
@@ -160,12 +160,21 @@ async function uniqueKey(key: string) {
   }
 }
 
-/** Connects a GitHub repository: checks kern.config.yaml remotely, then clones it into the data folder. */
-export async function connectGithubSite(input: { installationId: string; repo: string; branch: string; customerId?: string | null }) {
-  const source = await readRemoteConfig(input.installationId, input.repo, input.branch);
+/**
+ * Connects a GitHub repository (or one top-level folder of a monorepo): checks kern.config.yaml
+ * remotely, then clones it into the data folder.
+ */
+export async function connectGithubSite(input: { installationId: string; repo: string; branch: string; rootDir?: string; customerId?: string | null }) {
+  const rootDir = (input.rootDir ?? "").replace(/^\/+|\/+$/g, "");
+  if (!validRootDir(rootDir)) throw new Error(`Der Ordner „${rootDir}“ kann keine Website enthalten.`);
+  const source = await readRemoteConfig(input.installationId, input.repo, input.branch, rootDir);
   const config = parseConfig(source);
-  const [existing] = await db.select().from(sites).where(and(eq(sites.githubRepo, input.repo), eq(sites.source, "github"))).limit(1);
-  if (existing) throw new Error(`${input.repo} ist schon als „${existing.name}“ verbunden.`);
+  const [existing] = await db
+    .select()
+    .from(sites)
+    .where(and(eq(sites.githubRepo, input.repo), eq(sites.rootDir, rootDir), eq(sites.source, "github")))
+    .limit(1);
+  if (existing) throw new Error(`${input.repo}${rootDir ? `/${rootDir}` : ""} ist schon als „${existing.name}“ verbunden.`);
   const id = randomUUID();
   const [site] = await db
     .insert(sites)
@@ -177,6 +186,7 @@ export async function connectGithubSite(input: { installationId: string; repo: s
       githubRepo: input.repo,
       githubInstallationId: input.installationId,
       repoPath: cloneDir(id),
+      rootDir,
       branch: input.branch,
       liveUrl: config.site.url || null,
       customerId: input.customerId || null,

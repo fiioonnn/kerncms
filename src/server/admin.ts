@@ -95,7 +95,8 @@ export async function adminCustomer(id: string) {
       id: s.id,
       name: s.name,
       source: s.source,
-      githubRepo: s.githubRepo,
+      // Shown with the monorepo folder, e.g. owner/repo/website-a.
+      githubRepo: s.githubRepo && s.rootDir ? `${s.githubRepo}/${s.rootDir}` : s.githubRepo,
       repoPath: s.repoPath,
       liveUrl: s.liveUrl,
       lastDeploy: deploysBySite.get(s.id) ?? null,
@@ -132,7 +133,7 @@ export async function adminSites() {
     customerId: site.customerId,
     customer,
     source: site.source,
-    githubRepo: site.githubRepo,
+    githubRepo: site.githubRepo && site.rootDir ? `${site.githubRepo}/${site.rootDir}` : site.githubRepo,
     repoPath: site.repoPath,
     branch: site.branch,
     liveUrl: site.liveUrl,

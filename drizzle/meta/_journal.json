@@ -141,6 +141,13 @@
       "when": 1796225663056,
       "tag": "0019_page_views_no_ip",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796251403367,
+      "tag": "0020_site_root_dir",
+      "breakpoints": true
     }
   ]
 }

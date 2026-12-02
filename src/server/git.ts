@@ -17,10 +17,29 @@ export class GitError extends Error {
   }
 }
 
-/** A file's bytes at a ref (binary-safe, unlike showFile), or null if it is not there. */
-export function showBlob(dir: string, ref: string, file: string) {
+/**
+ * Where `dir` sits inside its repository, e.g. "website-a/" for a site in a monorepo folder, "" at the
+ * root (and in bare repositories). Git commands run in `dir` use it to stay inside the site's folder.
+ */
+const prefixes = ((globalThis as { __kernPrefixes?: Map<string, string> }).__kernPrefixes ??= new Map());
+
+export async function repoPrefix(dir: string) {
+  const known = prefixes.get(dir);
+  if (known !== undefined) return known;
+  const prefix = await new Promise<string | null>((resolve) =>
+    execFile("git", ["rev-parse", "--show-prefix"], { cwd: dir }, (error, stdout) => resolve(error ? null : stdout.trim())),
+  );
+  // Not a checkout (yet): don't remember, the folder may be created in a moment.
+  if (prefix === null) return "";
+  prefixes.set(dir, prefix);
+  return prefix;
+}
+
+/** A file's bytes at a ref (binary-safe, unlike showFile), or null if it is not there. Paths are relative to `dir`. */
+export async function showBlob(dir: string, ref: string, file: string) {
+  const prefix = await repoPrefix(dir);
   return new Promise<Buffer | null>((resolve) => {
-    execFile("git", ["show", `${ref}:${file}`], { cwd: dir, encoding: "buffer", maxBuffer: 8 * 1024 * 1024 }, (error, stdout) =>
+    execFile("git", ["show", `${ref}:${prefix}${file}`], { cwd: dir, encoding: "buffer", maxBuffer: 8 * 1024 * 1024 }, (error, stdout) =>
       resolve(error ? null : stdout),
     );
   });
@@ -76,8 +95,14 @@ export function withSiteLock<T>(siteId: string, fn: () => Promise<T>): Promise<T
 
 /* ---------- Draft worktree ---------- */
 
+/** Root of the site's draft checkout (the whole repository). */
 export function worktreeDir(site: Pick<Site, "id">) {
   return path.join(DATA_DIR, "sites", site.id, "draft");
+}
+
+/** The site's own folder in the draft checkout: the checkout itself, or a top-level folder in a monorepo. */
+export function siteDir(site: Pick<Site, "id" | "rootDir">) {
+  return site.rootDir ? path.join(worktreeDir(site), site.rootDir) : worktreeDir(site);
 }
 
 export async function isGitRepo(dir: string) {
@@ -100,16 +125,23 @@ export async function branchExists(repo: string, branch: string) {
 
 const preparing = new Map<string, Promise<string>>();
 
-/** Makes sure the CMS has its own worktree on `kern/draft` and returns its path. Concurrent first calls share one preparation. */
+/**
+ * Makes sure the CMS has its own worktree on `kern/draft` and returns the site's folder in it
+ * (see siteDir). Concurrent first calls share one preparation.
+ */
 export async function ensureWorktree(site: Site) {
   const dir = worktreeDir(site);
-  if (existsSync(path.join(dir, ".git"))) return dir;
-  let job = preparing.get(dir);
-  if (!job) {
-    job = prepareWorktree(site, dir).finally(() => preparing.delete(dir));
-    preparing.set(dir, job);
+  if (!existsSync(path.join(dir, ".git"))) {
+    let job = preparing.get(dir);
+    if (!job) {
+      job = prepareWorktree(site, dir).finally(() => preparing.delete(dir));
+      preparing.set(dir, job);
+    }
+    await job;
   }
-  return job;
+  const own = siteDir(site);
+  if (!existsSync(own)) throw new Error(`Im Repository fehlt der Ordner ${site.rootDir}.`);
+  return own;
 }
 
 async function prepareWorktree(site: Site, dir: string) {
@@ -155,14 +187,18 @@ function authorEnv(author: Author): Record<string, string> {
   };
 }
 
-/** Files changed in the worktree but not committed yet. */
+/** Files changed in the worktree but not committed yet, relative to `dir` (only those inside it). */
 export async function uncommittedFiles(dir: string) {
-  const out = await git(dir, ["status", "--porcelain", "-uall"]);
+  const prefix = await repoPrefix(dir);
+  // Porcelain paths are always relative to the repository root.
+  const out = await git(dir, ["status", "--porcelain", "-uall", ...(prefix ? ["--", "."] : [])]);
   return out
     .split("\n")
     .filter(Boolean)
     .map((line) => line.slice(3).replace(/^"|"$/g, ""))
     .map((file) => (file.includes(" -> ") ? file.split(" -> ")[1] : file))
+    .filter((file) => file.startsWith(prefix))
+    .map((file) => file.slice(prefix.length))
     .filter((file) => file !== "node_modules");
 }
 
@@ -195,9 +231,9 @@ export async function discard(dir: string, files: string[]) {
   }
 }
 
-/** Files that differ between the live branch and the draft branch (committed). */
+/** Files that differ between the live branch and the draft branch (committed), relative to `dir`. */
 export async function unpublishedFiles(dir: string, liveBranch: string) {
-  const out = await git(dir, ["diff", "--name-status", `${liveBranch}...${DRAFT_BRANCH}`]);
+  const out = await git(dir, ["diff", "--name-status", "--relative", `${liveBranch}...${DRAFT_BRANCH}`]);
   return out
     .split("\n")
     .filter(Boolean)
@@ -246,7 +282,7 @@ export function followLiveSoon(siteId: string, dir: string, liveBranch: string, 
     await git(dir, ["merge", "--no-edit", "-q", liveBranch, "-m", `Live-Stand von ${liveBranch} übernommen`], {
       env: authorEnv({ name: "kerncms", email: "cms@kerncms.local" }),
     });
-    const files = (await git(dir, ["diff", "--name-only", before, "HEAD"])).split("\n").filter(Boolean);
+    const files = (await git(dir, ["diff", "--name-only", "--relative", before, "HEAD"])).split("\n").filter(Boolean);
     onMerged?.(files);
   }).catch(() => {});
 }
@@ -273,9 +309,12 @@ export async function publishDraft(repo: string, liveBranch: string, message: st
 
 export type LogEntry = { sha: string; author: string; email: string; date: string; message: string; files: string[] };
 
+/** Commits on `ref` (only those touching `dir` when it is a monorepo folder), file paths relative to `dir`. */
 export async function log(dir: string, opts: { ref?: string; file?: string; limit?: number; skip?: number } = {}) {
+  const prefix = await repoPrefix(dir);
   const args = [
     "log",
+    "--relative",
     opts.ref ?? "HEAD",
     `--max-count=${opts.limit ?? 50}`,
     `--skip=${opts.skip ?? 0}`,
@@ -283,6 +322,7 @@ export async function log(dir: string, opts: { ref?: string; file?: string; limi
     "--format=%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%s",
   ];
   if (opts.file) args.push("--follow", "--", opts.file);
+  else if (prefix) args.push("--", ".");
   const out = await git(dir, args);
   return out
     .split("\x1e")
@@ -294,9 +334,10 @@ export async function log(dir: string, opts: { ref?: string; file?: string; limi
     });
 }
 
+/** A file's text at a ref, or null. `file` is relative to `dir` (its monorepo folder, if any). */
 export async function showFile(dir: string, ref: string, file: string) {
   try {
-    return await git(dir, ["show", `${ref}:${file}`]);
+    return await git(dir, ["show", `${ref}:${await repoPrefix(dir)}${file}`]);
   } catch {
     return null;
   }

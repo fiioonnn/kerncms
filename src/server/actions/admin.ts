@@ -13,7 +13,7 @@ import { hashToken, newToken, requireAdmin } from "../auth";
 import { CONFIG_FILE, parseConfig } from "../config";
 import { restartDraft } from "../draft-reset";
 import { DRAFT_BRANCH, git, showFile, worktreeDir } from "../git";
-import { fetchRemote, listBranches, listRepos, readRemoteConfig } from "../github";
+import { fetchRemote, findRemoteSites, listBranches, listRepos, readRemoteConfig } from "../github";
 import { sendDomainInstructions, sendInvite, type DnsRecordMail } from "../mail";
 import { stopPreview } from "../preview";
 import { cloudflareConfigured, cmsOrigin, cnameTarget, domainReachable, hostnameInfo, normalizeDomain, registerHostname, removeHostname } from "../custom-domains";
@@ -166,9 +166,12 @@ export async function assignSiteCustomer(siteId: string, customerId: string | nu
 export async function githubRepos(installationId: string) {
   return run(async () => {
     await requireAdmin();
-    const [repos, connected] = await Promise.all([listRepos(installationId), db.select({ repo: sites.githubRepo }).from(sites)]);
-    const taken = new Set(connected.map((c) => c.repo));
-    return repos.map((r) => ({ ...r, connected: taken.has(r.fullName) }));
+    const [repos, connected] = await Promise.all([listRepos(installationId), db.select({ repo: sites.githubRepo, rootDir: sites.rootDir }).from(sites)]);
+    // A repository connected as a whole is done; one with connected folders may hold more websites.
+    const whole = new Set(connected.filter((c) => !c.rootDir).map((c) => c.repo));
+    const folders = new Map<string, number>();
+    for (const c of connected) if (c.rootDir && c.repo) folders.set(c.repo, (folders.get(c.repo) ?? 0) + 1);
+    return repos.map((r) => ({ ...r, connected: whole.has(r.fullName), connectedFolders: folders.get(r.fullName) ?? 0 }));
   });
 }
 
@@ -179,12 +182,25 @@ export async function githubBranches(installationId: string, repo: string) {
   });
 }
 
-/** Checks kern.config.yaml before connecting, so the admin sees what the CMS will offer. */
+/**
+ * Finds the websites in a repository before connecting: kern.config.yaml in the root and in top-level
+ * folders (monorepo), each with a summary so the admin sees what the CMS will offer.
+ */
 export async function inspectGithubRepo(installationId: string, repo: string, branch: string) {
   return run(async () => {
     await requireAdmin();
-    const config = parseConfig(await readRemoteConfig(installationId, repo, branch));
-    return summarize(config);
+    const [found, connected] = await Promise.all([
+      findRemoteSites(installationId, repo, branch),
+      db.select({ rootDir: sites.rootDir, name: sites.name }).from(sites).where(and(eq(sites.githubRepo, repo), eq(sites.source, "github"))),
+    ]);
+    return found.map(({ rootDir, source }) => {
+      const taken = connected.find((c) => c.rootDir === rootDir);
+      try {
+        return { rootDir, summary: summarize(parseConfig(source)), error: null, connectedAs: taken?.name ?? null };
+      } catch (error) {
+        return { rootDir, summary: null, error: (error as Error).message, connectedAs: taken?.name ?? null };
+      }
+    });
   });
 }
 
@@ -209,7 +225,7 @@ function summarize(config: ReturnType<typeof parseConfig>) {
   };
 }
 
-export async function connectGithubRepository(input: { installationId: string; repo: string; branch: string; customerId?: string | null }) {
+export async function connectGithubRepository(input: { installationId: string; repo: string; branch: string; rootDir?: string; customerId?: string | null }) {
   return run(async () => {
     await requireAdmin();
     const site = await connectGithubSite(input);
@@ -269,9 +285,9 @@ export async function updateSiteAdmin(siteId: string, input: SiteAdminInput) {
     if (branchChanged) {
       if (site.source === "github") {
         if (!site.githubInstallationId || !site.githubRepo) throw new Error("GitHub-Repository fehlt.");
-        parseConfig(await readRemoteConfig(site.githubInstallationId, site.githubRepo, branch));
+        parseConfig(await readRemoteConfig(site.githubInstallationId, site.githubRepo, branch, site.rootDir));
       } else {
-        const source = await showFile(site.repoPath, branch, CONFIG_FILE);
+        const source = await showFile(site.repoPath, branch, site.rootDir ? `${site.rootDir}/${CONFIG_FILE}` : CONFIG_FILE);
         if (source === null) throw new Error(`Auf dem Branch ${branch} fehlt ${CONFIG_FILE}.`);
         parseConfig(source);
       }

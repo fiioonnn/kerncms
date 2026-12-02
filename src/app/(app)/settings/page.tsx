@@ -78,8 +78,11 @@ function BranchChip({ name, tone }: { name: string; tone: "draft" | "live" }) {
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
   const [settings, ctx, { tab }] = await Promise.all([getSettings(), getSiteContext(), searchParams]);
   const active = sections.some((s) => s.id === tab) ? (tab as string) : "general";
-  const github = ctx.site.source === "github" && ctx.site.githubRepo ? ctx.site.githubRepo : null;
+  const github =
+    ctx.site.source === "github" && ctx.site.githubRepo ? (ctx.site.rootDir ? `${ctx.site.githubRepo}/${ctx.site.rootDir}` : ctx.site.githubRepo) : null;
   const { site, role, config } = settings;
+  // Sites in a monorepo folder have their own draft branch on GitHub.
+  const draftBranch = ctx.site.rootDir ? `kern/sites/${ctx.site.rootDir}/draft` : "kern/draft";
   const isAdmin = role === "admin" || role === "owner";
   const host = hostOf(site.liveUrl);
   const initials = site.name
@@ -194,7 +197,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                 description="Alle Inhalte liegen als Dateien im Repository. Git ist die einzige Quelle der Wahrheit."
                 action={
                   github ? (
-                    <a href={`https://github.com/${github}`} target="_blank" rel="noreferrer" className={buttonStyles({ variant: "secondary", size: "sm" })}>
+                    <a href={`https://github.com/${ctx.site.githubRepo}${ctx.site.rootDir ? `/tree/${ctx.site.branch}/${ctx.site.rootDir}` : ""}`} target="_blank" rel="noreferrer" className={buttonStyles({ variant: "secondary", size: "sm" })}>
                       <GithubMark className="size-4" />
                       Auf GitHub öffnen
                     </a>
@@ -210,7 +213,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                 </SettingsRow>
                 <SettingsRow icon={GitMerge} label="Branches" description="Bearbeitet wird im Entwurf; Veröffentlichen übernimmt ihn in den Live-Branch.">
                   <div className="flex flex-wrap items-center gap-2">
-                    <BranchChip name="kern/draft" tone="draft" />
+                    <BranchChip name={draftBranch} tone="draft" />
                     <ArrowRight className="size-4 text-muted" />
                     <BranchChip name={site.branch} tone="live" />
                   </div>
@@ -224,7 +227,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                       title: "Speichern",
                       text: (
                         <>
-                          Legt einen Commit auf <code className="font-mono">kern/draft</code> an.
+                          Legt einen Commit auf <code className="font-mono">{draftBranch}</code> an.
                           {github ? " Er wird als Sicherung zu GitHub übertragen." : ""}
                         </>
                       ),
