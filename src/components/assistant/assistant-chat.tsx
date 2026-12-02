@@ -213,6 +213,24 @@ export function Prose({ text }: { text: string }) {
   );
 }
 
+/** Shown at the bottom of a running answer, also between steps while the model thinks. */
+function Working({ label }: { label: string }) {
+  return (
+    <div role="status" className="flex items-center gap-2 text-sm font-medium">
+      <span className="flex size-4 items-center justify-center gap-[3px]" aria-hidden>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            className="size-1 rounded-full bg-accent motion-safe:animate-[kern-dot_1.2s_ease-in-out_infinite]"
+            style={{ animationDelay: `${i * 0.15}s` }}
+          />
+        ))}
+      </span>
+      <span className="kern-shimmer">{label}…</span>
+    </div>
+  );
+}
+
 function StepRow({ step }: { step: Step }) {
   return (
     <div className="flex min-w-0 items-start gap-2 text-sm text-muted">
@@ -238,12 +256,7 @@ export function AssistantTurn({ turn }: { turn: Extract<Turn, { role: "assistant
       {turn.parts.map((part, i) =>
         part.kind === "text" ? part.text.trim() && <Prose key={i} text={part.text} /> : <StepRow key={part.step.id} step={part.step} />,
       )}
-      {turn.running && empty && (
-        <span className="flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
-          Denkt nach…
-        </span>
-      )}
+      {turn.running && <Working label={empty ? "Denkt nach" : "Arbeitet"} />}
       {turn.error && (
         <div className="flex items-start gap-2 rounded-xl bg-danger-soft px-3 py-2.5 text-sm text-danger">
           <CircleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />

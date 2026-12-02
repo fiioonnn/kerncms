@@ -69,6 +69,43 @@
   }
 }
 
+/* Assistant "working" footer: dots rise one after another, the label shimmers. */
+@keyframes kern-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes kern-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.kern-shimmer {
+  background: linear-gradient(90deg, var(--color-muted) 35%, var(--color-foreground) 50%, var(--color-muted) 65%) 0 0 / 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: kern-shimmer 2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kern-shimmer {
+    animation: none;
+    color: var(--color-muted);
+  }
+}
+
 @layer base {
   :root {
     color-scheme: light;
