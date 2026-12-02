@@ -126,7 +126,7 @@ export function GeneralSettings({ initial, canEdit }: { initial: Values; canEdit
         <ToggleRow icon={UserSearch}>
           <Switch
             label="Personenbezogene Statistik"
-            description="Speichert zusätzlich IP-Adresse und Browser-Kennung und erkennt wiederkehrende Besucher. Nur einschalten, wenn die Besucher schriftlich eingewilligt haben."
+            description="Erkennt wiederkehrende Besucher über eine dauerhafte, verschlüsselte Besucher-Kennung und zeigt ihre letzten Besuche. Die IP-Adresse wird dabei nie gespeichert. Nur einschalten, wenn die Besucher eingewilligt haben."
             checked={values.analyticsEnabled && values.analyticsPersonal}
             onCheckedChange={(checked) => set({ analyticsPersonal: checked })}
             disabled={!canEdit || !values.analyticsEnabled}

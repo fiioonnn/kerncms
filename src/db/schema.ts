@@ -238,9 +238,9 @@ export const formSettings = pgTable(
 );
 
 /**
- * Cookieless page views. Anonymous mode: `visitor` is a hash of IP + browser with a random salt that is
- * thrown away after the day, and the IP is not stored. Personal mode (sites.analyticsPersonal): `visitor`
- * is a lasting id and `ip` / `userAgent` are stored.
+ * Cookieless page views. The IP is never stored. Anonymous mode: `visitor` is a hash of IP + browser with
+ * a random salt that is thrown away after the day. Personal mode (sites.analyticsPersonal): `visitor` is a
+ * lasting hash keyed with the server secret, so returning visitors are recognised.
  */
 export const pageViews = pgTable(
   "page_views",
@@ -262,9 +262,6 @@ export const pageViews = pgTable(
     utmMedium: text(),
     utmCampaign: text(),
     visitor: text().notNull(),
-    /** Only with personal statistics (sites.analyticsPersonal). */
-    ip: text(),
-    userAgent: text(),
     /** One visit: page views of the same visitor without a 30-minute break. */
     session: text(),
     /** Seconds the page was visible (leave ping) or until the next page of the visit. */

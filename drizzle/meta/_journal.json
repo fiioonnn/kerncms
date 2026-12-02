@@ -134,6 +134,13 @@
       "when": 1794665119468,
       "tag": "0018_assistant_enabled",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796225663056,
+      "tag": "0019_page_views_no_ip",
+      "breakpoints": true
     }
   ]
 }

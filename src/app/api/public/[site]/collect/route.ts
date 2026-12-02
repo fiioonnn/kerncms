@@ -39,7 +39,8 @@ const KINDS = new Set(["tel", "mailto", "download", "outbound"]);
 
 /**
  * Page views, leave pings and clicks from the website. No cookies: visitors are recognised on the
- * server only (see visitorHash). Old snippets that send just { path, referrer, width } keep working.
+ * server only (see visitorHash). The IP is only used in memory for the hash and the rate limit and is
+ * never stored. Old snippets that send just { path, referrer, width } keep working.
  */
 export async function POST(request: Request, ctx: RouteContext<"/api/public/[site]/collect">) {
   const { site: key } = await ctx.params;
@@ -94,8 +95,6 @@ export async function POST(request: Request, ctx: RouteContext<"/api/public/[sit
     ...campaignOf(typeof body.query === "string" ? body.query : pathQuery),
     visitor,
     session,
-    ip: site.analyticsPersonal ? ip : null,
-    userAgent: site.analyticsPersonal ? userAgent.slice(0, 500) : null,
   });
   return done();
 }
