@@ -118,12 +118,14 @@ async function dailySalt() {
 }
 
 /**
- * Anonymous visitor id: IP + browser, hashed with a random salt that changes every day and is then
- * deleted (like Plausible). Visitors can be counted per day, but not recognised or traced back.
+ * Visitor id from IP + browser; the IP itself is never stored.
+ * - Anonymous: hashed with a random salt that changes every day and is then deleted (like Plausible).
+ *   Visitors can be counted per day, but not recognised or traced back.
+ * - Personal statistics: hashed with the server secret (KERN_SECRET, required in production), so the
+ *   same visitor keeps the same id and returning visitors and their visits can be followed. Without
+ *   the secret the id can't be turned back into an IP. Nothing is stored in the browser.
  */
 export async function visitorHash(siteId: string, ip: string, userAgent: string, personal = false) {
-  // Personal statistics: lasting id from IP + browser with a fixed server secret, so returning visitors
-  // are recognised. Nothing is stored in the browser (no cookies, no localStorage).
   const salt = personal ? `lasting|${process.env.KERN_SECRET ?? "kern-dev-secret"}` : await dailySalt();
   return createHash("sha256").update(`${salt}|${siteId}|${ip}|${userAgent}`).digest("hex").slice(0, 24);
 }
@@ -241,10 +243,25 @@ async function totals(siteId: string, range: Range): Promise<VisitTotals> {
   };
 }
 
+/** Average visit duration per day (by the day the visit started), in seconds. */
+async function durationPerDay(siteId: string, range: Range) {
+  const rows = await db.execute<{ day: string; seconds: string }>(sql`
+    with v as (
+      select coalesce(session, visitor || ':' || to_char(created_at, 'YYYY-MM-DD')) as session, created_at, duration from page_views
+      where site_id = ${siteId} and created_at >= ${range.from.toISOString()} and created_at < ${range.to.toISOString()}
+    ), s as (
+      select min(created_at) as start, coalesce(sum(duration), 0) as seconds from v group by session
+    )
+    select to_char(date_trunc('day', start), 'YYYY-MM-DD') as day, avg(seconds) as seconds from s group by 1
+  `);
+  return new Map(rows.map((r) => [r.day, Math.round(Number(r.seconds))]));
+}
+
 export type RecentVisit = {
   session: string;
   start: string;
-  ip: string | null;
+  /** Short pseudonymous tag of the visitor, the same on every visit. */
+  visitor: string;
   country: string | null;
   device: string;
   browser: string;
@@ -263,7 +280,6 @@ async function recentVisits(siteId: string, range: Range): Promise<RecentVisit[]
     visitor: string;
     first_at: Date;
     start: string;
-    ip: string | null;
     country: string | null;
     device: string;
     browser: string;
@@ -280,7 +296,6 @@ async function recentVisits(siteId: string, range: Range): Promise<RecentVisit[]
     from (
       -- created_at is UTC without time zone; format it as ISO so it isn't read as local time.
       select session, visitor, min(created_at) as first_at, to_char(min(created_at), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as start,
-        (array_agg(ip order by created_at))[1] as ip,
         (array_agg(country order by created_at))[1] as country,
         (array_agg(device order by created_at))[1] as device,
         (array_agg(browser order by created_at))[1] as browser,
@@ -297,7 +312,7 @@ async function recentVisits(siteId: string, range: Range): Promise<RecentVisit[]
   return rows.map((r) => ({
     session: r.session,
     start: r.start,
-    ip: r.ip,
+    visitor: r.visitor.slice(0, 6).toUpperCase(),
     country: r.country,
     device: r.device,
     browser: r.browser,
@@ -317,7 +332,7 @@ async function recentVisits(siteId: string, range: Range): Promise<RecentVisit[]
 async function contactVisits(siteId: string, range: Range) {
   const from = range.from.toISOString();
   const to = range.to.toISOString();
-  const rows = await db.execute<{ referrer: string | null; medium: string | null; visits: string }>(sql`
+  const rows = await db.execute<{ referrer: string | null; medium: string | null; day: string; visits: string }>(sql`
     with contacts as (
       select visitor, created_at from form_submissions
       where site_id = ${siteId} and not spam and visitor is not null and created_at >= ${from} and created_at < ${to}
@@ -332,22 +347,24 @@ async function contactVisits(siteId: string, range: Range) {
       where site_id = ${siteId} and session is not null and created_at >= ${from} and created_at < ${to}
       group by session, visitor
     )
-    select referrer, medium, count(*) as visits from visits v
+    select referrer, medium, to_char(date_trunc('day', v.first_at), 'YYYY-MM-DD') as day, count(*) as visits from visits v
     where exists (
       select 1 from contacts c
       where c.visitor = v.visitor and c.created_at >= v.first_at and c.created_at <= v.last_at + interval '30 minutes'
     )
-    group by referrer, medium
+    group by 1, 2, 3
   `);
   const byChannel = new Map<string, number>();
+  const byDay = new Map<string, number>();
   let total = 0;
   for (const row of rows) {
     const n = Number(row.visits);
     total += n;
     const channel = channelOf(row.referrer, row.medium);
     byChannel.set(channel, (byChannel.get(channel) ?? 0) + n);
+    byDay.set(row.day, (byDay.get(row.day) ?? 0) + n);
   }
-  return { total, channels: [...byChannel].map(([channel, visits]) => ({ channel, visits })).sort((a, b) => b.visits - a.visits) };
+  return { total, byDay, channels: [...byChannel].map(([channel, visits]) => ({ channel, visits })).sort((a, b) => b.visits - a.visits) };
 }
 
 async function formCount(siteId: string, range: Range) {
@@ -381,7 +398,7 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
   const eventsWhere = and(eq(analyticsEvents.siteId, siteId), gte(analyticsEvents.createdAt, range.from), lt(analyticsEvents.createdAt, range.to));
   const visitors = countDistinct(pageViews.visitor);
 
-  const [now, before, perDay, pages, referrers, sources, campaigns, devices, browsers, countries, events, live, recent, contacts, contactsBefore, forms, peaks, returning] =
+  const [now, before, perDay, durations, pages, referrers, sources, campaigns, devices, browsers, countries, events, live, recent, contacts, contactsBefore, forms, peaks, returning] =
     await Promise.all([
       totals(siteId, range),
       totals(siteId, previousRange(range)),
@@ -395,6 +412,7 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
         .where(where)
         .groupBy(sql`1`)
         .orderBy(sql`1`),
+      durationPerDay(siteId, range),
       db
         .select({ path: pageViews.path, views: count(), visitors, avgSeconds: sql<string | null>`avg(${pageViews.duration})` })
         .from(pageViews)
@@ -460,7 +478,13 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
     d.setDate(d.getDate() + i);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const row = byDay.get(key);
-    return { day: key, views: row?.views ?? 0, visitors: row?.visitors ?? 0 };
+    return {
+      day: key,
+      views: row?.views ?? 0,
+      visitors: row?.visitors ?? 0,
+      duration: durations.get(key) ?? 0,
+      contacts: contacts.byDay.get(key) ?? 0,
+    };
   });
 
   const channelTotals = new Map<string, number>();

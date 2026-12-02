@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { formatDuration } from "@/lib/admin-format";
 
 export type DailyPoint = { date: string; value: number };
 
@@ -12,6 +13,21 @@ function niceMax(max: number) {
   const pow = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw) ?? raw;
   return Math.max(1, Math.ceil(step)) * 4;
+}
+
+/** Duration axis: ticks on whole 15 s / 30 s / minute steps. */
+function niceDurationMax(max: number) {
+  const raw = Math.max(1, max / 4);
+  const step = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800].find((s) => s >= raw) ?? Math.ceil(raw / 1800) * 1800;
+  return step * 4;
+}
+
+/** Short axis label: "30 s", "1:30", "5 min". */
+function axisDuration(seconds: number) {
+  if (seconds < 60) return `${seconds} s`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s ? `${m}:${String(s).padStart(2, "0")}` : `${m} min`;
 }
 
 function formatDay(iso: string) {
@@ -28,17 +44,22 @@ export function VisitorsChart({
   label,
   height = 260,
   unit = "Besucher",
+  format = "count",
 }: {
   data: DailyPoint[];
   label: string;
   height?: number;
-  /** Shown after the value in the tooltip. */
+  /** Shown after the value in the tooltip (counts only). */
   unit?: string;
+  /** "duration": values are seconds, shown as "34 Sek." / "1:30". */
+  format?: "count" | "duration";
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const H = height;
+  const duration = format === "duration";
 
-  const max = niceMax(Math.max(...data.map((p) => p.value)));
+  const peak = Math.max(...data.map((p) => p.value));
+  const max = duration ? niceDurationMax(peak) : niceMax(peak);
   const ticks = [0, max / 4, max / 2, (max * 3) / 4, max];
   const span = Math.max(1, data.length - 1);
   const x = (i: number) => (i / span) * W;
@@ -62,7 +83,7 @@ export function VisitorsChart({
         <div className="relative w-12 shrink-0 text-right text-sm text-muted" style={{ height: H }}>
           {ticks.map((t) => (
             <span key={t} className="absolute right-0 -translate-y-1/2" style={{ top: `${(1 - t / max) * 100}%` }}>
-              {t.toLocaleString("de-DE")}
+              {duration ? axisDuration(t) : t.toLocaleString("de-DE")}
             </span>
           ))}
         </div>
@@ -110,7 +131,9 @@ export function VisitorsChart({
                 style={{ left: `clamp(70px, ${(hover / span) * 100}%, calc(100% - 70px))` }}
               >
                 <span className="text-sm text-muted">{formatDay(active.date)}</span>
-                <span className="text-base font-semibold">{active.value.toLocaleString("de-DE")} {unit}</span>
+                <span className="text-base font-semibold">
+                  {duration ? formatDuration(active.value) : `${active.value.toLocaleString("de-DE")} ${unit}`}
+                </span>
               </div>
             </>
           )}

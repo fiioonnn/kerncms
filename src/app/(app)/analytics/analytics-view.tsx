@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { ArrowDownRight, ArrowUpRight, ChartLine, FileText, Mail, Phone, ShieldCheck, UserSearch } from "lucide-react";
-import { VisitorsChart } from "@/components/charts/visitors-chart";
 import { PageContainer } from "@/components/layout/page-container";
 import { buttonStyles } from "@/components/ui/button";
 import { Card, PageHeader } from "@/components/ui/display";
-import { numberFormat } from "@/lib/admin-format";
+import { formatDuration, numberFormat } from "@/lib/admin-format";
 import { cn } from "@/lib/utils";
 import type { AnalyticsSummary } from "@/server/analytics";
 import { BreakdownCard } from "./breakdown-card";
+import { OverviewCard } from "./overview-card";
 import { RangeControl } from "./range-control";
 
 const deviceLabels: Record<string, string> = { desktop: "Computer", mobile: "Smartphone", tablet: "Tablet" };
@@ -21,13 +21,6 @@ function countryName(code: string) {
   } catch {
     return code;
   }
-}
-
-function formatDuration(seconds: number) {
-  if (seconds < 60) return `${seconds} Sek.`;
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return s ? `${m}:${String(s).padStart(2, "0")} Min.` : `${m} Min.`;
 }
 
 function linkLabel(kind: string, target: string) {
@@ -54,18 +47,6 @@ function Trend({ value, days }: { value: number | null; days: number }) {
       <Icon className="size-4" />
       {Math.abs(value)} %
     </span>
-  );
-}
-
-function Metric({ label, value, note, help }: { label: string; value: string; note?: React.ReactNode; help: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5 px-5 py-4" title={help}>
-      <span className="truncate text-sm text-muted">{label}</span>
-      <span className="flex flex-wrap items-baseline gap-x-2">
-        <span className="text-2xl font-semibold tracking-tight tabular-nums">{value}</span>
-        {note}
-      </span>
-    </div>
   );
 }
 
@@ -193,38 +174,51 @@ export function AnalyticsView({
         </Card>
       ) : (
         <>
-          {/* Overview: the four numbers that matter and the trend */}
-          <Card>
-            <div className="grid grid-cols-2 divide-border border-b border-border lg:grid-cols-4 lg:divide-x max-lg:[&>*:nth-child(-n+2)]:border-b max-lg:[&>*:nth-child(odd)]:border-r">
-              <Metric
-                label="Besucher"
-                value={numberFormat.format(a.visitors)}
-                note={<Trend value={a.visitorsChange} days={days} />}
-                help="Verschiedene Personen, die deine Website geöffnet haben"
-              />
-              <Metric
-                label="Seitenaufrufe"
-                value={numberFormat.format(a.views)}
-                note={<Trend value={a.viewsChange} days={days} />}
-                help="Wie oft Seiten insgesamt geöffnet wurden"
-              />
-              <Metric
-                label="Verweildauer"
-                value={formatDuration(a.avgDuration)}
-                note={<Trend value={a.durationChange} days={days} />}
-                help="So lange bleibt ein Besuch im Durchschnitt auf der Website"
-              />
-              <Metric
-                label="Anfragen"
-                value={numberFormat.format(a.contacts)}
-                note={a.visits > 0 && <span className="text-sm text-muted">{a.contactRate.toLocaleString("de-DE")} % der Besuche</span>}
-                help="Besuche, bei denen jemand ein Formular geschickt, angerufen oder eine E-Mail geschrieben hat"
-              />
-            </div>
-            <div className="px-5 pt-4 pb-5">
-              <VisitorsChart height={180} data={a.series.map((d) => ({ date: d.day, value: d.visitors }))} label={`Besucher pro Tag, letzte ${days} Tage`} />
-            </div>
-          </Card>
+          {/* Overview: the four numbers that matter; the picked one drives the chart */}
+          <OverviewCard
+            metrics={[
+              {
+                key: "visitors",
+                label: "Besucher",
+                value: numberFormat.format(a.visitors),
+                note: <Trend value={a.visitorsChange} days={days} />,
+                help: "Verschiedene Personen, die deine Website geöffnet haben",
+                data: a.series.map((d) => ({ date: d.day, value: d.visitors })),
+                unit: "Besucher",
+                chartLabel: `Besucher pro Tag, letzte ${days} Tage`,
+              },
+              {
+                key: "views",
+                label: "Seitenaufrufe",
+                value: numberFormat.format(a.views),
+                note: <Trend value={a.viewsChange} days={days} />,
+                help: "Wie oft Seiten insgesamt geöffnet wurden",
+                data: a.series.map((d) => ({ date: d.day, value: d.views })),
+                unit: "Aufrufe",
+                chartLabel: `Seitenaufrufe pro Tag, letzte ${days} Tage`,
+              },
+              {
+                key: "duration",
+                label: "Verweildauer",
+                value: formatDuration(a.avgDuration),
+                note: <Trend value={a.durationChange} days={days} />,
+                help: "So lange bleibt ein Besuch im Durchschnitt auf der Website",
+                data: a.series.map((d) => ({ date: d.day, value: d.duration })),
+                format: "duration",
+                chartLabel: `Durchschnittliche Verweildauer pro Tag, letzte ${days} Tage`,
+              },
+              {
+                key: "contacts",
+                label: "Anfragen",
+                value: numberFormat.format(a.contacts),
+                note: a.visits > 0 && <span className="text-sm text-muted">{a.contactRate.toLocaleString("de-DE")} % der Besuche</span>,
+                help: "Besuche, bei denen jemand ein Formular geschickt, angerufen oder eine E-Mail geschrieben hat",
+                data: a.series.map((d) => ({ date: d.day, value: d.contacts })),
+                unit: "Anfragen",
+                chartLabel: `Anfragen pro Tag, letzte ${days} Tage`,
+              },
+            ]}
+          />
 
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
             <BreakdownCard
@@ -327,7 +321,7 @@ export function AnalyticsView({
                           {v.pages > 1 && <span className="text-muted"> + {v.pages - 1} weitere</span>}
                         </span>
                         <span className="truncate text-sm text-muted">
-                          {[v.country && countryName(v.country), deviceLabels[v.device] ?? v.device, v.referrer ?? "Direkt", v.ip].filter(Boolean).join(" · ")}
+                          {[`Besucher ${v.visitor}`, v.country && countryName(v.country), deviceLabels[v.device] ?? v.device, v.referrer ?? "Direkt"].filter(Boolean).join(" · ")}
                         </span>
                       </span>
                       <span className="flex shrink-0 flex-col items-end text-sm text-muted">
@@ -349,7 +343,7 @@ export function AnalyticsView({
       <p className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
         {a.personal ? <UserSearch className="size-4" /> : <ShieldCheck className="size-4 text-success" />}
         {a.personal
-          ? "Ohne Cookies. Personenbezogene Statistik ist an: IP-Adressen werden gespeichert."
+          ? "Ohne Cookies und ohne gespeicherte IP-Adressen. Personenbezogene Statistik ist an: wiederkehrende Besucher werden erkannt."
           : "Ohne Cookies und ohne gespeicherte IP-Adressen, kein Cookie-Banner nötig."}
         {canManage && (
           <Link href="/settings" className="font-medium text-foreground underline-offset-4 hover:underline">

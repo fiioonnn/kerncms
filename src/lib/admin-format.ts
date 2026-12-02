@@ -25,6 +25,14 @@ export function formatDate(iso: string | Date | null | undefined) {
 
 export const numberFormat = new Intl.NumberFormat("de-DE");
 
+/** "34 Sek.", "2:05 Min.", "3 Min." */
+export function formatDuration(seconds: number) {
+  if (seconds < 60) return `${seconds} Sek.`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s ? `${m}:${String(s).padStart(2, "0")} Min.` : `${m} Min.`;
+}
+
 /** Human label for a repository file, e.g. "src/content/pages/index.json" → "index.json". */
 export function fileLabel(file: string) {
   return file.split("/").pop() ?? file;
