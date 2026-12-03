@@ -191,19 +191,77 @@ export function referrerHost(referrer: string | undefined | null, siteHost: stri
   }
 }
 
-export type Range = { from: Date; to: Date; days: number };
+/* ---------- Periods ---------- */
 
-export function rangeFor(days: number): Range {
-  const to = new Date();
-  const from = new Date(to);
-  from.setHours(0, 0, 0, 0);
-  from.setDate(from.getDate() - (days - 1));
-  return { from, to, days };
+const LOCAL_TZ = "Europe/Berlin";
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** "today" (since midnight, German time), "24h" (rolling) or a number of days up to today. */
+export type Period = number | "today" | "24h";
+
+/** `days`: length of the comparison shift in days (1 for the hourly periods). Hourly periods chart hours, the others days. */
+export type Range = { from: Date; to: Date; days: number; hourly: boolean; period: Period };
+
+const localParts = new Intl.DateTimeFormat("en-CA", {
+  timeZone: LOCAL_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+function partsOf(date: Date) {
+  return Object.fromEntries(localParts.formatToParts(date).map((p) => [p.type, p.value])) as Record<string, string>;
 }
 
+/** Bucket key in German time: "2026-12-03" or, hourly, "2026-12-03T14". Matches bucketSql(). */
+function localKey(date: Date, hourly: boolean) {
+  const p = partsOf(date);
+  return hourly ? `${p.year}-${p.month}-${p.day}T${p.hour}` : `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Midnight in Germany, `daysAgo` days before `now`. */
+function localMidnight(now: Date, daysAgo = 0) {
+  const p = partsOf(now);
+  const offset = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(now.getTime() / 1000) * 1000;
+  return new Date(Date.UTC(+p.year, +p.month - 1, +p.day - daysAgo) - offset);
+}
+
+/** Same bucket as localKey(), computed in the database (created_at is UTC without time zone). */
+function bucketSql(column: unknown, hourly: boolean) {
+  const local = sql`(${column} at time zone 'UTC' at time zone ${LOCAL_TZ})`;
+  return hourly ? sql<string>`to_char(date_trunc('hour', ${local}), 'YYYY-MM-DD"T"HH24')` : sql<string>`to_char(${local}, 'YYYY-MM-DD')`;
+}
+
+export function rangeFor(period: Period): Range {
+  const to = new Date();
+  if (period === "today") return { from: localMidnight(to), to, days: 1, hourly: true, period };
+  if (period === "24h") {
+    const hour = Math.floor(to.getTime() / HOUR) * HOUR;
+    return { from: new Date(hour - 23 * HOUR), to, days: 1, hourly: true, period };
+  }
+  const days = Math.max(1, Math.round(period));
+  return { from: localMidnight(to, days - 1), to, days, hourly: false, period: days };
+}
+
+/** The same stretch of time one period earlier (today → yesterday up to the same time). */
 function previousRange(range: Range): Range {
-  const span = range.to.getTime() - range.from.getTime();
-  return { from: new Date(range.from.getTime() - span), to: range.from, days: range.days };
+  const shift = range.days * DAY;
+  return { ...range, from: new Date(range.from.getTime() - shift), to: new Date(range.to.getTime() - shift) };
+}
+
+/** Start of every chart bucket in the range: each hour or each (German) day. */
+function bucketStarts(range: Range) {
+  if (range.hourly) {
+    const count = Math.max(1, Math.ceil((range.to.getTime() - range.from.getTime()) / HOUR));
+    return Array.from({ length: count }, (_, i) => new Date(range.from.getTime() + i * HOUR));
+  }
+  // Noon avoids landing on the wrong day around daylight-saving changes.
+  return Array.from({ length: range.days }, (_, i) => new Date(range.from.getTime() + i * DAY + 12 * HOUR));
 }
 
 /** Share in percent with one decimal. */
@@ -217,34 +275,47 @@ function change(now: number, before: number): number | null {
   return Math.round(((now - before) / before) * 100);
 }
 
-type VisitTotals = { views: number; visitors: number; visits: number; avgDuration: number };
+type VisitTotals = { views: number; visitors: number; visits: number; avgDuration: number; bounces: number };
 
 /** Views, visitors and visit figures (duration of a visit = sum of its page times). */
 async function totals(siteId: string, range: Range): Promise<VisitTotals> {
-  const [row] = await db.execute<{ views: string; visitors: string; visits: string; avg_duration: string | null }>(sql`
+  const [row] = await db.execute<{ views: string; visitors: string; visits: string; avg_duration: string | null; bounces: string }>(sql`
     with v as (
       -- Views without a session id (older data) count as one visit per visitor and day.
       select coalesce(session, visitor || ':' || to_char(created_at, 'YYYY-MM-DD')) as session, visitor, duration from page_views
       where site_id = ${siteId} and created_at >= ${range.from.toISOString()} and created_at < ${range.to.toISOString()}
     ), s as (
-      select session, coalesce(sum(duration), 0) as seconds from v group by session
+      select session, count(*) as pages, coalesce(sum(duration), 0) as seconds from v group by session
     )
     select
       (select count(*) from v) as views,
       (select count(distinct visitor) from v) as visitors,
       (select count(*) from s) as visits,
-      (select avg(seconds) from s) as avg_duration
+      (select avg(seconds) from s) as avg_duration,
+      (select count(*) from s where pages = 1) as bounces
   `);
   return {
     views: Number(row.views),
     visitors: Number(row.visitors),
     visits: Number(row.visits),
     avgDuration: Math.round(Number(row.avg_duration ?? 0)),
+    bounces: Number(row.bounces),
   };
 }
 
-/** Average visit duration per day (by the day the visit started), in seconds. */
-async function durationPerDay(siteId: string, range: Range) {
+/** Views and visitors per chart bucket (hour or day, German time). */
+async function viewsPerBucket(siteId: string, range: Range) {
+  const bucket = bucketSql(pageViews.createdAt, range.hourly);
+  const rows = await db
+    .select({ key: bucket, views: count(), visitors: countDistinct(pageViews.visitor) })
+    .from(pageViews)
+    .where(and(eq(pageViews.siteId, siteId), gte(pageViews.createdAt, range.from), lt(pageViews.createdAt, range.to)))
+    .groupBy(sql`1`);
+  return new Map(rows.map((r) => [r.key, r]));
+}
+
+/** Average visit duration per chart bucket (by when the visit started), in seconds. */
+async function durationPerBucket(siteId: string, range: Range) {
   const rows = await db.execute<{ day: string; seconds: string }>(sql`
     with v as (
       select coalesce(session, visitor || ':' || to_char(created_at, 'YYYY-MM-DD')) as session, created_at, duration from page_views
@@ -252,7 +323,7 @@ async function durationPerDay(siteId: string, range: Range) {
     ), s as (
       select min(created_at) as start, coalesce(sum(duration), 0) as seconds from v group by session
     )
-    select to_char(date_trunc('day', start), 'YYYY-MM-DD') as day, avg(seconds) as seconds from s group by 1
+    select ${bucketSql(sql.raw("start"), range.hourly)} as day, avg(seconds) as seconds from s group by 1
   `);
   return new Map(rows.map((r) => [r.day, Math.round(Number(r.seconds))]));
 }
@@ -347,7 +418,7 @@ async function contactVisits(siteId: string, range: Range) {
       where site_id = ${siteId} and session is not null and created_at >= ${from} and created_at < ${to}
       group by session, visitor
     )
-    select referrer, medium, to_char(date_trunc('day', v.first_at), 'YYYY-MM-DD') as day, count(*) as visits from visits v
+    select referrer, medium, ${bucketSql(sql.raw("v.first_at"), range.hourly)} as day, count(*) as visits from visits v
     where exists (
       select 1 from contacts c
       where c.visitor = v.visitor and c.created_at >= v.first_at and c.created_at <= v.last_at + interval '30 minutes'
@@ -375,8 +446,6 @@ async function formCount(siteId: string, range: Range) {
   return Number(row.n);
 }
 
-const LOCAL_TZ = "Europe/Berlin";
-
 /** Page views per weekday (1 = Monday) and hour in German time, for the peak-times heatmap. */
 async function peakTimes(siteId: string, range: Range) {
   const rows = await db.execute<{ dow: number; hour: number; views: string }>(sql`
@@ -392,27 +461,21 @@ async function peakTimes(siteId: string, range: Range) {
   return grid;
 }
 
-export async function analyticsSummary(siteId: string, days: number, personal = false) {
-  const range = rangeFor(days);
+export async function analyticsSummary(siteId: string, period: Period, personal = false) {
+  const range = rangeFor(period);
+  const before = previousRange(range);
   const where = and(eq(pageViews.siteId, siteId), gte(pageViews.createdAt, range.from), lt(pageViews.createdAt, range.to));
   const eventsWhere = and(eq(analyticsEvents.siteId, siteId), gte(analyticsEvents.createdAt, range.from), lt(analyticsEvents.createdAt, range.to));
   const visitors = countDistinct(pageViews.visitor);
 
-  const [now, before, perDay, durations, pages, referrers, sources, campaigns, devices, browsers, countries, events, live, recent, contacts, contactsBefore, forms, peaks, returning] =
+  const [now, prev, perBucket, perBucketBefore, durations, durationsBefore, pages, referrers, sources, campaigns, devices, browsers, countries, events, live, recent, contacts, contactsBefore, forms, peaks, returning] =
     await Promise.all([
       totals(siteId, range),
-      totals(siteId, previousRange(range)),
-      db
-        .select({
-          day: sql<string>`to_char(date_trunc('day', ${pageViews.createdAt}), 'YYYY-MM-DD')`,
-          views: count(),
-          visitors,
-        })
-        .from(pageViews)
-        .where(where)
-        .groupBy(sql`1`)
-        .orderBy(sql`1`),
-      durationPerDay(siteId, range),
+      totals(siteId, before),
+      viewsPerBucket(siteId, range),
+      viewsPerBucket(siteId, before),
+      durationPerBucket(siteId, range),
+      durationPerBucket(siteId, before),
       db
         .select({ path: pageViews.path, views: count(), visitors, avgSeconds: sql<string | null>`avg(${pageViews.duration})` })
         .from(pageViews)
@@ -456,7 +519,7 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
         .where(and(eq(pageViews.siteId, siteId), gte(pageViews.createdAt, new Date(Date.now() - 5 * 60_000)))),
       personal ? recentVisits(siteId, range) : Promise.resolve([] as RecentVisit[]),
       contactVisits(siteId, range),
-      contactVisits(siteId, previousRange(range)),
+      contactVisits(siteId, before),
       formCount(siteId, range),
       peakTimes(siteId, range),
       // Visitors seen on more than one day in the range (only meaningful with lasting ids).
@@ -471,19 +534,25 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
         : Promise.resolve([{ n: "0" }]),
     ]);
 
-  // Fill days without visits so the chart has one point per day.
-  const byDay = new Map(perDay.map((d) => [d.day, d]));
-  const series = Array.from({ length: days }, (_, i) => {
-    const d = new Date(range.from);
-    d.setDate(d.getDate() + i);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const row = byDay.get(key);
+  // One point per hour or day, also where nobody came; `previous` is the same bucket one period earlier.
+  const shift = range.days * DAY;
+  const series = bucketStarts(range).map((start) => {
+    const key = localKey(start, range.hourly);
+    const old = localKey(new Date(start.getTime() - shift), range.hourly);
+    const row = perBucket.get(key);
+    const rowBefore = perBucketBefore.get(old);
     return {
       day: key,
       views: row?.views ?? 0,
       visitors: row?.visitors ?? 0,
       duration: durations.get(key) ?? 0,
       contacts: contacts.byDay.get(key) ?? 0,
+      previous: {
+        views: rowBefore?.views ?? 0,
+        visitors: rowBefore?.visitors ?? 0,
+        duration: durationsBefore.get(old) ?? 0,
+        contacts: contactsBefore.byDay.get(old) ?? 0,
+      },
     };
   });
 
@@ -499,16 +568,21 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
   for (const e of events) eventTotals[e.kind] += e.clicks;
 
   return {
-    days,
+    days: range.days,
+    period: range.period,
+    hourly: range.hourly,
     personal,
     visitors: now.visitors,
     views: now.views,
     visits: now.visits,
     viewsPerVisit: now.visits ? Math.round((now.views / now.visits) * 10) / 10 : 0,
     avgDuration: now.avgDuration,
-    visitorsChange: change(now.visitors, before.visitors),
-    viewsChange: change(now.views, before.views),
-    durationChange: change(now.avgDuration, before.avgDuration),
+    visitorsChange: change(now.visitors, prev.visitors),
+    viewsChange: change(now.views, prev.views),
+    durationChange: change(now.avgDuration, prev.avgDuration),
+    /** Visits that saw only one page, in percent; change in percentage points. */
+    bounceRate: rate(now.bounces, now.visits),
+    bounceRateChange: prev.visits ? Math.round((rate(now.bounces, now.visits) - rate(prev.bounces, prev.visits)) * 10) / 10 : null,
     returning: Number(returning[0]?.n ?? 0),
     live: live[0]?.visitors ?? 0,
     series,
@@ -524,7 +598,8 @@ export async function analyticsSummary(siteId: string, days: number, personal = 
     recent,
     contacts: contacts.total,
     contactRate: rate(contacts.total, now.visits),
-    contactRateChange: Math.round((rate(contacts.total, now.visits) - rate(contactsBefore.total, before.visits)) * 10) / 10,
+    contactRateChange: Math.round((rate(contacts.total, now.visits) - rate(contactsBefore.total, prev.visits)) * 10) / 10,
+    contactsChange: change(contacts.total, contactsBefore.total),
     contactChannels: contacts.channels,
     forms,
     peaks,

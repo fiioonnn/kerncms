@@ -12,14 +12,14 @@ export type OverviewMetric = {
   note?: React.ReactNode;
   help: string;
   /** Chart: one value per day, the unit for the tooltip and the chart's label. */
-  data: { date: string; value: number }[];
+  data: { date: string; value: number; previous?: number }[];
   unit?: string;
   format?: "count" | "duration";
   chartLabel: string;
 };
 
 /** The four key numbers; the one picked drives the chart below. */
-export function OverviewCard({ metrics }: { metrics: OverviewMetric[] }) {
+export function OverviewCard({ metrics, currentLabel, previousLabel }: { metrics: OverviewMetric[]; currentLabel: string; previousLabel: string }) {
   const [active, setActive] = useState(metrics[0].key);
   const current = metrics.find((m) => m.key === active) ?? metrics[0];
 
@@ -55,8 +55,27 @@ export function OverviewCard({ metrics }: { metrics: OverviewMetric[] }) {
           );
         })}
       </div>
-      <div className="px-5 pt-4 pb-5">
-        <VisitorsChart key={current.key} height={180} data={current.data} unit={current.unit} format={current.format} label={current.chartLabel} />
+      <div className="flex flex-col gap-2 px-5 pt-4 pb-5">
+        {/* Legend: two series, so name both; line style matches the chart. */}
+        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm text-muted">
+          <span className="flex items-center gap-2">
+            <span className="h-0.5 w-4 rounded-full bg-accent" />
+            {currentLabel}
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="w-4 border-t-[1.5px] border-dashed border-muted/60" />
+            {previousLabel}
+          </span>
+        </div>
+        <VisitorsChart
+          key={current.key}
+          height={200}
+          data={current.data}
+          unit={current.unit}
+          format={current.format}
+          label={current.chartLabel}
+          previousLabel={previousLabel}
+        />
       </div>
     </Card>
   );

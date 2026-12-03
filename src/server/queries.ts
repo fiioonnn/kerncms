@@ -6,7 +6,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/db";
 import { approvals, deploys, formSettings, formSubmissions, invites, mediaCleanup, memberships, sessions, trash, users } from "@/db/schema";
 import type { Role } from "@/db/schema";
-import { analyticsSummary } from "./analytics";
+import { analyticsSummary, type Period } from "./analytics";
 import { currentConnection } from "./connection";
 import { cmsOrigin } from "./custom-domains";
 import { hashToken } from "./auth";
@@ -301,9 +301,9 @@ export async function getTeam() {
 
 /* ---------- Analytics ---------- */
 
-export async function getAnalytics(days = 30) {
+export async function getAnalytics(period: Period = 30) {
   const ctx = await getSiteContext();
-  return analyticsSummary(ctx.site.id, days, ctx.site.analyticsPersonal);
+  return analyticsSummary(ctx.site.id, period, ctx.site.analyticsPersonal);
 }
 
 /* ---------- Settings ---------- */

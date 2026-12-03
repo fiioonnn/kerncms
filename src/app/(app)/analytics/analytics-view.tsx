@@ -1,11 +1,26 @@
 import Link from "next/link";
-import { ArrowDownRight, ArrowUpRight, ChartLine, FileText, Mail, Phone, ShieldCheck, UserSearch } from "lucide-react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  ChartLine,
+  Clock,
+  FileText,
+  Layers,
+  LogOut,
+  Mail,
+  MonitorSmartphone,
+  Phone,
+  ShieldCheck,
+  Signpost,
+  UserSearch,
+  type LucideIcon,
+} from "lucide-react";
 import { PageContainer } from "@/components/layout/page-container";
 import { buttonStyles } from "@/components/ui/button";
 import { Card, PageHeader } from "@/components/ui/display";
 import { formatDuration, numberFormat } from "@/lib/admin-format";
 import { cn } from "@/lib/utils";
-import type { AnalyticsSummary } from "@/server/analytics";
+import type { AnalyticsSummary, Period } from "@/server/analytics";
 import { BreakdownCard } from "./breakdown-card";
 import { OverviewCard } from "./overview-card";
 import { RangeControl } from "./range-control";
@@ -14,6 +29,30 @@ const deviceLabels: Record<string, string> = { desktop: "Computer", mobile: "Sma
 const regionNames = new Intl.DisplayNames(["de"], { type: "region" });
 const dateTime = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const dayLabel = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "numeric", timeZone: "UTC" });
+
+/** Wording that depends on the chosen period. */
+function periodTexts(period: Period) {
+  if (period === "today") {
+    return { span: "heute", current: "Heute", previous: "Gestern", compare: "Im Vergleich zu gestern bis zur gleichen Uhrzeit", per: "pro Stunde, heute" };
+  }
+  if (period === "24h") {
+    return {
+      span: "in den letzten 24 Stunden",
+      current: "Letzte 24 Std.",
+      previous: "24 Std. davor",
+      compare: "Im Vergleich zu den 24 Stunden davor",
+      per: "pro Stunde, letzte 24 Stunden",
+    };
+  }
+  return {
+    span: `in den letzten ${period} Tagen`,
+    current: `Letzte ${period} Tage`,
+    previous: period === 7 ? "Woche davor" : `${period} Tage davor`,
+    compare: `Im Vergleich zu den ${period} Tagen davor`,
+    per: `pro Tag, letzte ${period} Tage`,
+  };
+}
 
 function countryName(code: string) {
   try {
@@ -36,9 +75,8 @@ function linkLabel(kind: string, target: string) {
 /* ---------- Pieces ---------- */
 
 /** Small arrow with the change against the period before; neutral when nothing changed. */
-function Trend({ value, days }: { value: number | null; days: number }) {
+function Trend({ value, title }: { value: number | null; title: string }) {
   if (value === null) return null;
-  const title = `Im Vergleich zu den ${days} Tagen davor`;
   if (value === 0) return <span className="text-sm text-muted" title={title}>±0 %</span>;
   const up = value > 0;
   const Icon = up ? ArrowUpRight : ArrowDownRight;
@@ -99,11 +137,116 @@ function PeakHeatmap({ grid }: { grid: number[][] }) {
   );
 }
 
+/** One key fact: what it is, the value, one sentence of context; optionally a small visual below. */
+function Highlight({ icon: Icon, label, value, detail, children }: { icon: LucideIcon; label: string; value: string; detail: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 bg-surface px-5 py-4">
+      <span className="flex items-center gap-2 text-sm text-muted">
+        <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+        {label}
+      </span>
+      <span className="truncate text-lg font-semibold tracking-tight" title={value}>
+        {value}
+      </span>
+      <span className="text-sm text-muted">{detail}</span>
+      {children}
+    </div>
+  );
+}
+
+/** Fixed order and tint per device, so a device keeps its look whatever the numbers are. */
+const DEVICE_ORDER = [
+  { key: "mobile", tint: 100 },
+  { key: "desktop", tint: 55 },
+  { key: "tablet", tint: 25 },
+];
+
+/** Share of visitors per device as one segmented bar with a labelled legend. */
+function DeviceSplit({ devices }: { devices: AnalyticsSummary["devices"] }) {
+  const parts = DEVICE_ORDER.map((d) => ({ ...d, share: devices.find((x) => x.device === d.key)?.share ?? 0 })).filter((d) => d.share > 0);
+  if (parts.length === 0) return null;
+  const color = (tint: number) => `color-mix(in oklab, var(--color-accent) ${tint}%, var(--color-surface))`;
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full" role="img" aria-label={parts.map((p) => `${deviceLabels[p.key]} ${p.share} %`).join(", ")}>
+        {parts.map((p) => (
+          <span key={p.key} title={`${deviceLabels[p.key]}: ${p.share} %`} style={{ width: `${p.share}%`, backgroundColor: color(p.tint) }} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
+        {parts.map((p) => (
+          <span key={p.key} className="flex items-center gap-1.5">
+            <span className="size-2 rounded-full" style={{ backgroundColor: color(p.tint) }} />
+            {deviceLabels[p.key]} <span className="font-medium text-foreground tabular-nums">{p.share} %</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function bucketLabel(key: string) {
+  const [date, hour] = key.split("T");
+  if (hour !== undefined) return `${Number(hour)}–${Number(hour) + 1} Uhr`;
+  return dayLabel.format(new Date(`${date}T00:00:00Z`));
+}
+
+/** "Auf einen Blick": the facts a site owner wants first, in plain sentences. */
+function Highlights({ a, pageLabel, hourly }: { a: AnalyticsSummary; pageLabel: (path: string) => string; hourly: boolean }) {
+  const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
+  const topPage = a.pages[0];
+  const channelTotal = a.channels.reduce((sum, c) => sum + c.visitors, 0);
+  const topChannel = a.channels[0];
+  const busiest = a.series.reduce<(typeof a.series)[number] | null>((best, d) => (d.visitors > (best?.visitors ?? 0) ? d : best), null);
+  const bounceChange =
+    a.bounceRateChange === null || a.bounceRateChange === 0
+      ? "der Besuche enden nach einer Seite."
+      : `der Besuche enden nach einer Seite (${a.bounceRateChange > 0 ? "+" : "−"}${Math.abs(a.bounceRateChange).toLocaleString("de-DE")} Punkte).`;
+
+  return (
+    <section className="mt-5" aria-labelledby="highlights-title">
+      <h2 id="highlights-title" className="mb-3 text-base font-semibold">
+        Auf einen Blick
+      </h2>
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-border bg-border shadow-card sm:grid-cols-2 lg:grid-cols-3">
+        <Highlight
+          icon={FileText}
+          label="Beliebteste Seite"
+          value={topPage ? pageLabel(topPage.path) : "–"}
+          detail={topPage ? `${share(topPage.views, a.views)} % aller Seitenaufrufe` : "Noch keine Aufrufe."}
+        />
+        <Highlight
+          icon={Signpost}
+          label="Wichtigste Quelle"
+          value={topChannel?.channel ?? "–"}
+          detail={topChannel ? `${share(topChannel.visitors, channelTotal)} % der Besucher kommen so auf die Website.` : "Noch keine Besucher."}
+        />
+        <Highlight
+          icon={Clock}
+          label={hourly ? "Stärkste Stunde" : "Stärkster Tag"}
+          value={busiest ? bucketLabel(busiest.day) : "–"}
+          detail={busiest ? `${numberFormat.format(busiest.visitors)} Besucher in dieser Zeit.` : "Noch keine Besucher."}
+        />
+        <Highlight icon={LogOut} label="Absprungrate" value={`${a.bounceRate.toLocaleString("de-DE")} %`} detail={bounceChange} />
+        <Highlight
+          icon={Layers}
+          label="Seiten pro Besuch"
+          value={a.viewsPerVisit.toLocaleString("de-DE")}
+          detail={a.viewsPerVisit >= 2 ? "Besucher sehen sich mehrere Seiten an." : "Die meisten sehen sich nur eine Seite an."}
+        />
+        <Highlight icon={MonitorSmartphone} label="Geräte" value={deviceLabels[[...a.devices].sort((x, y) => y.visitors - x.visitors)[0]?.device] ?? "–"} detail="Damit kommen die meisten Besucher.">
+          <DeviceSplit devices={a.devices} />
+        </Highlight>
+      </div>
+    </section>
+  );
+}
+
 /* ---------- Page ---------- */
 
 export function AnalyticsView({
   a,
-  days,
+  period,
   enabled,
   canManage,
   siteKey,
@@ -111,7 +254,7 @@ export function AnalyticsView({
   google,
 }: {
   a: AnalyticsSummary;
-  days: number;
+  period: Period;
   enabled: boolean;
   canManage: boolean;
   siteKey: string;
@@ -121,6 +264,7 @@ export function AnalyticsView({
   google?: React.ReactNode;
 }) {
   const pageLabel = (path: string) => titles.get(path) ?? path;
+  const t = periodTexts(period);
   const empty = a.views === 0;
   const peak = peakSummary(a.peaks);
   const otherClicks = a.events.filter((e) => e.kind === "download" || e.kind === "outbound");
@@ -141,7 +285,7 @@ export function AnalyticsView({
                 {a.live === 1 ? "1 Besucher gerade online" : `${numberFormat.format(a.live)} Besucher gerade online`}
               </span>
             )}
-            <RangeControl days={days} />
+            <RangeControl period={period} />
           </div>
         }
       />
@@ -162,7 +306,7 @@ export function AnalyticsView({
           <span className="flex size-12 items-center justify-center rounded-xl bg-subtle text-muted">
             <ChartLine className="size-6" strokeWidth={1.75} />
           </span>
-          <h2 className="text-lg font-semibold">Noch keine Besuche in den letzten {days} Tagen</h2>
+          <h2 className="text-lg font-semibold">Noch keine Besuche {t.span}</h2>
           <p className="max-w-md text-[15px] text-muted">
             Sobald jemand deine Website öffnet, erscheinen hier die Zahlen. Das dauert nach dem Veröffentlichen meist nur wenige
             Minuten.
@@ -181,44 +325,53 @@ export function AnalyticsView({
                 key: "visitors",
                 label: "Besucher",
                 value: numberFormat.format(a.visitors),
-                note: <Trend value={a.visitorsChange} days={days} />,
+                note: <Trend value={a.visitorsChange} title={t.compare} />,
                 help: "Verschiedene Personen, die deine Website geöffnet haben",
-                data: a.series.map((d) => ({ date: d.day, value: d.visitors })),
+                data: a.series.map((d) => ({ date: d.day, value: d.visitors, previous: d.previous.visitors })),
                 unit: "Besucher",
-                chartLabel: `Besucher pro Tag, letzte ${days} Tage`,
+                chartLabel: `Besucher ${t.per}`,
               },
               {
                 key: "views",
                 label: "Seitenaufrufe",
                 value: numberFormat.format(a.views),
-                note: <Trend value={a.viewsChange} days={days} />,
+                note: <Trend value={a.viewsChange} title={t.compare} />,
                 help: "Wie oft Seiten insgesamt geöffnet wurden",
-                data: a.series.map((d) => ({ date: d.day, value: d.views })),
+                data: a.series.map((d) => ({ date: d.day, value: d.views, previous: d.previous.views })),
                 unit: "Aufrufe",
-                chartLabel: `Seitenaufrufe pro Tag, letzte ${days} Tage`,
+                chartLabel: `Seitenaufrufe ${t.per}`,
               },
               {
                 key: "duration",
                 label: "Verweildauer",
                 value: formatDuration(a.avgDuration),
-                note: <Trend value={a.durationChange} days={days} />,
+                note: <Trend value={a.durationChange} title={t.compare} />,
                 help: "So lange bleibt ein Besuch im Durchschnitt auf der Website",
-                data: a.series.map((d) => ({ date: d.day, value: d.duration })),
+                data: a.series.map((d) => ({ date: d.day, value: d.duration, previous: d.previous.duration })),
                 format: "duration",
-                chartLabel: `Durchschnittliche Verweildauer pro Tag, letzte ${days} Tage`,
+                chartLabel: `Durchschnittliche Verweildauer ${t.per}`,
               },
               {
                 key: "contacts",
                 label: "Anfragen",
                 value: numberFormat.format(a.contacts),
-                note: a.visits > 0 && <span className="text-sm text-muted">{a.contactRate.toLocaleString("de-DE")} % der Besuche</span>,
+                note: (
+                  <>
+                    <Trend value={a.contactsChange} title={t.compare} />
+                    {a.visits > 0 && <span className="text-sm text-muted">{a.contactRate.toLocaleString("de-DE")} % der Besuche</span>}
+                  </>
+                ),
                 help: "Besuche, bei denen jemand ein Formular geschickt, angerufen oder eine E-Mail geschrieben hat",
-                data: a.series.map((d) => ({ date: d.day, value: d.contacts })),
+                data: a.series.map((d) => ({ date: d.day, value: d.contacts, previous: d.previous.contacts })),
                 unit: "Anfragen",
-                chartLabel: `Anfragen pro Tag, letzte ${days} Tage`,
+                chartLabel: `Anfragen ${t.per}`,
               },
             ]}
+            currentLabel={t.current}
+            previousLabel={t.previous}
           />
+
+          <Highlights a={a} pageLabel={pageLabel} hourly={a.hourly} />
 
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
             <BreakdownCard
