@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { getUser } from "@/server/auth";
-import { findClient } from "@/server/oauth";
+import { findClient, INTEGRATION_SCOPE, SCOPE } from "@/server/oauth";
 import { ConsentForm } from "./consent-form";
 
 export const metadata = { title: "Zugriff erlauben" };
@@ -35,12 +35,17 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
   if (get("response_type") !== "code") return <Problem text="Die App fragt eine nicht unterstützte Anmeldeart an." />;
   if (get("code_challenge_method") !== "S256" || !get("code_challenge")) return <Problem text="Die App nutzt kein sicheres PKCE (S256)." />;
 
+  const scope = get("scope") === INTEGRATION_SCOPE ? INTEGRATION_SCOPE : SCOPE;
+  if (scope === INTEGRATION_SCOPE && !user.isAdmin) {
+    return <Problem text={`${client.name} kann nur von einem Administrator mit kerncms verbunden werden. Du bist als ${user.email} angemeldet, melde dich mit einem Administrator-Konto an.`} />;
+  }
+
   return (
     <AuthShell title={`${client.name} mit kerncms verbinden`} description={`Angemeldet als ${user.email}`}>
       <ConsentForm
         app={client.name}
         host={new URL(redirectUri).host}
-        request={{ clientId: client.id, redirectUri, codeChallenge: get("code_challenge"), state: get("state") }}
+        request={{ clientId: client.id, redirectUri, codeChallenge: get("code_challenge"), state: get("state"), scope }}
       />
     </AuthShell>
   );

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
 import { db } from "@/db";
 import { oauthClients, oauthGrants, oauthTokens, users } from "@/db/schema";
+import { INTEGRATION_SCOPE, SCOPE, SCOPES } from "@/lib/oauth-scopes";
 import { hashToken } from "./auth";
 
 /*
@@ -12,7 +13,8 @@ import { hashToken } from "./auth";
  * SHA-256 is stored.
  */
 
-export const SCOPE = "kerncms";
+export { INTEGRATION_SCOPE, SCOPE };
+const hasScope = (granted: string, scope: string) => granted.split(" ").includes(scope);
 const CODE_TTL = 10 * 60_000;
 const ACCESS_TTL = 60 * 60_000;
 const REFRESH_TTL = 30 * 24 * 60 * 60_000;
@@ -32,7 +34,7 @@ export function authorizationServerMetadata(base: string) {
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES],
   };
 }
 
@@ -145,18 +147,22 @@ export async function refreshTokens(input: { refreshToken: string; clientId: str
 
 export type TokenUser = { id: string; email: string; name: string; isAdmin: boolean; grantId: string };
 
-/** The user behind `Authorization: Bearer …`, or null. */
-export async function userFromBearer(request: Request): Promise<TokenUser | null> {
+/**
+ * The user behind `Authorization: Bearer …`, or null. The token must have been granted for `scope`:
+ * a token for the integration API doesn't open the MCP and the other way round. Whether the user is
+ * (still) an administrator is read now, not when the token was issued.
+ */
+export async function userFromBearer(request: Request, scope: string = SCOPE): Promise<TokenUser | null> {
   const header = request.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(header);
   if (!match) return null;
   const [row] = await db
-    .select({ grantId: oauthGrants.id, id: users.id, email: users.email, name: users.name, isAdmin: users.isAdmin, disabled: users.disabled })
+    .select({ grantId: oauthGrants.id, scope: oauthGrants.scope, id: users.id, email: users.email, name: users.name, isAdmin: users.isAdmin, disabled: users.disabled })
     .from(oauthTokens)
     .innerJoin(oauthGrants, eq(oauthGrants.id, oauthTokens.grantId))
     .innerJoin(users, eq(users.id, oauthGrants.userId))
     .where(and(eq(oauthTokens.id, hashToken(match[1].trim())), eq(oauthTokens.kind, "access"), gt(oauthTokens.expiresAt, new Date())));
-  if (!row || row.disabled) return null;
+  if (!row || row.disabled || !hasScope(row.scope, scope)) return null;
   void db.update(oauthGrants).set({ lastUsedAt: new Date() }).where(eq(oauthGrants.id, row.grantId)).catch(() => {});
   return { id: row.id, email: row.email, name: row.name, isAdmin: row.isAdmin, grantId: row.grantId };
 }

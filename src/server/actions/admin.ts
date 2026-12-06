@@ -10,7 +10,8 @@ import { customers, githubApp, invites, memberships, sessions, sites, users, typ
 import { roleLabels } from "@/lib/kern-types";
 import { run } from "../action";
 import { hashToken, newToken, requireAdmin } from "../auth";
-import { CONFIG_FILE, parseConfig } from "../config";
+import { CONFIG_FILE, parseConfig, summarizeConfig } from "../config";
+import { cleanCustomer, validEmail, type CustomerInput } from "../customers";
 import { restartDraft } from "../draft-reset";
 import { DRAFT_BRANCH, git, showFile, worktreeDir } from "../git";
 import { fetchRemote, findRemoteSites, listBranches, listRepos, readRemoteConfig } from "../github";
@@ -23,26 +24,9 @@ function refresh() {
   revalidatePath("/", "layout");
 }
 
-const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-
 /* ---------- Customers ---------- */
 
-export type CustomerInput = { name: string; contactName: string; contactEmail: string; phone: string; notes: string; status?: "active" | "paused" | "archived" };
-
-function cleanCustomer(input: CustomerInput) {
-  const name = input.name.trim();
-  if (!name) throw new Error("Der Kunde braucht einen Namen.");
-  const contactEmail = input.contactEmail.trim().toLowerCase();
-  if (contactEmail && !validEmail(contactEmail)) throw new Error("Bitte gib eine gültige E-Mail-Adresse ein.");
-  return {
-    name,
-    contactName: input.contactName.trim(),
-    contactEmail,
-    phone: input.phone.trim(),
-    notes: input.notes.trim(),
-    ...(input.status ? { status: input.status } : {}),
-  };
-}
+export type { CustomerInput } from "../customers";
 
 export async function createCustomer(input: CustomerInput) {
   return run(async () => {
@@ -196,7 +180,7 @@ export async function inspectGithubRepo(installationId: string, repo: string, br
     return found.map(({ rootDir, source }) => {
       const taken = connected.find((c) => c.rootDir === rootDir);
       try {
-        return { rootDir, summary: summarize(parseConfig(source)), error: null, connectedAs: taken?.name ?? null };
+        return { rootDir, summary: summarizeConfig(parseConfig(source)), error: null, connectedAs: taken?.name ?? null };
       } catch (error) {
         return { rootDir, summary: null, error: (error as Error).message, connectedAs: taken?.name ?? null };
       }
@@ -208,21 +192,8 @@ export async function inspectLocalRepo(folder: string) {
   return run(async () => {
     await requireAdmin();
     const { repoPath, branch, config } = await inspectRepo(folder);
-    return { ...summarize(config), repoPath, branch };
+    return { ...summarizeConfig(config), repoPath, branch };
   });
-}
-
-function summarize(config: ReturnType<typeof parseConfig>) {
-  return {
-    name: config.site.name,
-    key: config.site.id,
-    url: config.site.url,
-    pages: config.pages.path,
-    blocks: config.blocks.map((b) => b.label),
-    collections: config.collections.map((c) => c.label),
-    globals: config.globals.map((g) => g.label),
-    forms: config.forms.map((f) => f.label),
-  };
 }
 
 export async function connectGithubRepository(input: { installationId: string; repo: string; branch: string; rootDir?: string; customerId?: string | null }) {

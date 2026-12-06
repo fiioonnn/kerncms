@@ -160,20 +160,27 @@ async function uniqueKey(key: string) {
   }
 }
 
+/** The GitHub site connected for this repository and top-level folder ("" = repository root), if any. */
+export async function findGithubSite(repo: string, rootDir: string) {
+  const [existing] = await db
+    .select()
+    .from(sites)
+    .where(and(eq(sites.githubRepo, repo), eq(sites.rootDir, rootDir), eq(sites.source, "github")))
+    .limit(1);
+  return existing ?? null;
+}
+
 /**
  * Connects a GitHub repository (or one top-level folder of a monorepo): checks kern.config.yaml
- * remotely, then clones it into the data folder.
+ * remotely, then clones it into the data folder. Needs no request or session, so the machine API
+ * can use it too; {@link connectGithubSite} adds the cookie for the admin UI.
  */
-export async function connectGithubSite(input: { installationId: string; repo: string; branch: string; rootDir?: string; customerId?: string | null }) {
+export async function connectGithubSiteCore(input: { installationId: string; repo: string; branch: string; rootDir?: string; customerId?: string | null }) {
   const rootDir = (input.rootDir ?? "").replace(/^\/+|\/+$/g, "");
   if (!validRootDir(rootDir)) throw new Error(`Der Ordner „${rootDir}“ kann keine Website enthalten.`);
   const source = await readRemoteConfig(input.installationId, input.repo, input.branch, rootDir);
   const config = parseConfig(source);
-  const [existing] = await db
-    .select()
-    .from(sites)
-    .where(and(eq(sites.githubRepo, input.repo), eq(sites.rootDir, rootDir), eq(sites.source, "github")))
-    .limit(1);
+  const existing = await findGithubSite(input.repo, rootDir);
   if (existing) throw new Error(`${input.repo}${rootDir ? `/${rootDir}` : ""} ist schon als „${existing.name}“ verbunden.`);
   const id = randomUUID();
   const [site] = await db
@@ -198,6 +205,12 @@ export async function connectGithubSite(input: { installationId: string; repo: s
     await db.delete(sites).where(eq(sites.id, site.id));
     throw error;
   }
+  return site;
+}
+
+/** Connects a GitHub site for the signed-in admin and makes it their current site. */
+export async function connectGithubSite(input: { installationId: string; repo: string; branch: string; rootDir?: string; customerId?: string | null }) {
+  const site = await connectGithubSiteCore(input);
   (await cookies()).set(SITE_COOKIE, site.id, { path: "/", sameSite: "lax", httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
   return site;
 }

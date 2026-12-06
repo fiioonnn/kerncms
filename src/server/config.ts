@@ -200,3 +200,17 @@ export function findCollection(config: KernConfig, key: string) {
 export function findGlobal(config: KernConfig, key: string) {
   return config.globals.find((g) => g.key === key);
 }
+
+/** What a config offers, in a few lines: shown before a site is connected (admin UI and integration API). */
+export function summarizeConfig(config: KernConfig) {
+  return {
+    name: config.site.name,
+    key: config.site.id,
+    url: config.site.url,
+    pages: config.pages.path,
+    blocks: config.blocks.map((b) => b.label),
+    collections: config.collections.map((c) => c.label),
+    globals: config.globals.map((g) => g.label),
+    forms: config.forms.map((f) => f.label),
+  };
+}
