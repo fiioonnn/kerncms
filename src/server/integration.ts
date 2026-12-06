@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { customers, sites } from "@/db/schema";
 import { parseConfig, summarizeConfig } from "./config";
-import { cleanCustomer } from "./customers";
+import { cleanCustomer, UUID } from "./customers";
 import { cmsOrigin } from "./custom-domains";
 import { GitError } from "./git";
 import { getGithubApp, listInstallations, readRemoteConfig, validRootDir } from "./github";
@@ -113,7 +113,6 @@ function field(source: Record<string, unknown>, key: string, opts: { max: number
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const BRANCH = /^[A-Za-z0-9_][\w./+@-]*$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type SiteRef = { repo: string; branch: string; rootDir: string; installationId: string | null };
 
@@ -139,7 +138,8 @@ export function parseSiteRef(body: Record<string, unknown>): SiteRef {
   return { repo, branch, rootDir, installationId };
 }
 
-export type CustomerRef = { id: string | null; data: ReturnType<typeof cleanCustomer> | null };
+/** `externalId` is Aquisa's own id: the customer made from it before is the one meant, else it is made with it. */
+export type CustomerRef = { id: string | null; externalId: string | null; data: ReturnType<typeof cleanCustomer> | null };
 
 /** `customer.id` points at an existing customer (its fields are not touched); otherwise the fields describe a new one. */
 export function parseCustomer(value: unknown): CustomerRef {
@@ -147,8 +147,10 @@ export function parseCustomer(value: unknown): CustomerRef {
   const id = field(value, "id", { max: 36, label: "customer.id" });
   if (id) {
     if (!UUID.test(id)) throw new InputError("„customer.id“ ist keine gültige Kunden-ID.");
-    return { id, data: null };
+    return { id, externalId: null, data: null };
   }
+  const externalId = field(value, "externalId", { max: 36, label: "customer.externalId" }).toLowerCase();
+  if (externalId && !UUID.test(externalId)) throw new InputError("„customer.externalId“ ist keine gültige ID.");
   const input = {
     name: field(value, "name", { max: 200, required: true, label: "customer.name" }),
     contactName: field(value, "contactName", { max: 200, label: "customer.contactName" }),
@@ -157,7 +159,7 @@ export function parseCustomer(value: unknown): CustomerRef {
     notes: field(value, "notes", { max: 5000, label: "customer.notes" }),
   };
   try {
-    return { id: null, data: cleanCustomer(input) };
+    return { id: null, externalId: externalId || null, data: cleanCustomer(input) };
   } catch (error) {
     throw new InputError((error as Error).message);
   }
@@ -210,22 +212,30 @@ export async function inspectSite(ref: SiteRef) {
  */
 export async function linkSite(customer: CustomerRef, ref: SiteRef) {
   const existing = await findGithubSite(ref.repo, ref.rootDir);
-  if (customer.id) {
-    const [row] = await db.select({ id: customers.id }).from(customers).where(eq(customers.id, customer.id)).limit(1);
+  let knownId = customer.id;
+  if (knownId) {
+    const [row] = await db.select({ id: customers.id }).from(customers).where(eq(customers.id, knownId)).limit(1);
     if (!row) return fail("Diesen Kunden gibt es nicht.", 404);
+  } else if (customer.externalId) {
+    // Taken over from Aquisa's list in kerncms before: that's the customer.
+    const [row] = await db.select({ id: customers.id }).from(customers).where(eq(customers.aquisaId, customer.externalId)).limit(1);
+    knownId = row?.id ?? null;
   }
   // Another customer already owns the site: don't take it away, and don't create a customer for nothing.
-  if (existing?.customerId && existing.customerId !== customer.id) {
+  if (existing?.customerId && existing.customerId !== knownId) {
     return fail(`${ref.repo}${ref.rootDir ? `/${ref.rootDir}` : ""} ist schon als „${existing.name}“ mit einem anderen Kunden verbunden.`, 409, {
       customerId: existing.customerId,
       siteId: existing.id,
     });
   }
 
-  let customerId = customer.id;
+  let customerId = knownId;
   let customerCreated = false;
   if (!customerId) {
-    const [row] = await db.insert(customers).values(customer.data!).returning({ id: customers.id });
+    const [row] = await db
+      .insert(customers)
+      .values({ ...customer.data!, ...(customer.externalId ? { aquisaId: customer.externalId } : {}) })
+      .returning({ id: customers.id });
     customerId = row.id;
     customerCreated = true;
     refresh();

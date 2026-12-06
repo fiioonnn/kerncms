@@ -55,6 +55,8 @@ export const customers = pgTable("customers", {
   phone: text().notNull().default(""),
   notes: text().notNull().default(""),
   status: text().$type<"active" | "paused" | "archived">().notNull().default("active"),
+  /** Aquisa's own id of this customer, when it was taken over from there (or made from there); one kerncms customer per Aquisa customer. */
+  aquisaId: text().unique(),
   /** Own CMS address such as cms.kundendomain.de; links and the site list follow it. */
   domain: text().unique(),
   /** Cloudflare for SaaS custom hostname id, when the domain was registered there. */
@@ -64,6 +66,20 @@ export const customers = pgTable("customers", {
 });
 
 export type DomainStatus = "pending" | "active" | "error";
+
+/**
+ * The connection to Aquisa (the CRM the agency finds customers with), made by an administrator
+ * approving it on Aquisa's page: the OAuth client kerncms registered there and its token (encrypted),
+ * which only reads Aquisa's customer list. One row.
+ */
+export const aquisaConnection = pgTable("aquisa_connection", {
+  id: text().primaryKey().default("default"),
+  url: text().notNull(),
+  clientId: text().notNull(),
+  token: text().notNull(),
+  connectedBy: uuid().references(() => users.id, { onDelete: "set null" }),
+  connectedAt: timestamp().notNull().defaultNow(),
+});
 
 /** Instance-wide GitHub App, created via the manifest flow in /admin/github. Secrets are encrypted. */
 export const githubApp = pgTable("github_app", {

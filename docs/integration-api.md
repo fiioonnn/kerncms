@@ -80,6 +80,9 @@ curl -s $CMS/api/integration/link -H "Authorization: Bearer $TOKEN" -H "Content-
 
 - `customer.id` (UUID): bestehender Kunde, seine Felder werden nicht verändert; dann ist `customer.name` nicht nötig.
   Ohne `id` wird ein Kunde angelegt (`name` Pflicht, `contactName`, `contactEmail`, `phone`, `notes` optional).
+- `customer.externalId` (UUID, optional): die eigene ID des Kunden in der anderen App (Aquisa). Gibt es dazu schon einen
+  Kunden in kerncms (zum Beispiel weil er dort aus Aquisas Liste übernommen wurde), ist das der Kunde, und es wird kein
+  zweiter angelegt; sonst wird er mit dieser ID angelegt.
 - `repo`, `branch`, `rootDir`, `installationId` wie bei `inspect`.
 - Gibt es für `repo` + `rootDir` schon eine GitHub-Website, wird sie nicht neu verbunden, sondern dem Kunden
   zugewiesen. Gehört sie schon einem anderen Kunden, gibt es `409` (und es wird kein Kunde angelegt).
@@ -100,3 +103,11 @@ dann `customerId`, mit dem der Aufruf gefahrlos wiederholt werden kann:
 Statuscodes: `200` (auch bei `ok:false`, wenn der Fehler am Repository oder an der Config liegt), `400`
 fehlerhafte Anfrage, `401`/`403` Auth, `404` unbekannte `customer.id`, `409` Website gehört einem anderen Kunden,
 `413` Body über 20 KB, `502`/`500` Klon- oder Serverfehler.
+
+## Die andere Richtung: kerncms liest Aquisas Kundenliste
+
+Unter `Admin → Aquisa` verbindet ein kerncms-Administrator kerncms mit Aquisa (OAuth gegen Aquisas
+`/api/oauth/*`, Scope `customers`; nur ein Aquisa-Administrator kann zustimmen). kerncms bekommt ein Token, das
+nur `GET /api/integration/customers?q=` in Aquisa lesen darf. Beim Anlegen eines Kunden (`Admin → Kunden → Neuer
+Kunde`) erscheint dann eine Suche in dieser Liste; die Auswahl füllt das Formular und merkt sich Aquisas ID
+(`customers.aquisa_id`, pro Aquisa-Kunde nur ein Kunde in kerncms).

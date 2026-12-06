@@ -31,7 +31,12 @@ export type { CustomerInput } from "../customers";
 export async function createCustomer(input: CustomerInput) {
   return run(async () => {
     await requireAdmin();
-    const [row] = await db.insert(customers).values(cleanCustomer(input)).returning({ id: customers.id });
+    const data = cleanCustomer(input);
+    if (data.aquisaId) {
+      const [taken] = await db.select({ name: customers.name }).from(customers).where(eq(customers.aquisaId, data.aquisaId));
+      if (taken) throw new Error(`Dieser Kunde aus Aquisa ist schon als „${taken.name}“ in kerncms angelegt.`);
+    }
+    const [row] = await db.insert(customers).values(data).returning({ id: customers.id });
     refresh();
     return { id: row.id };
   });
@@ -40,7 +45,10 @@ export async function createCustomer(input: CustomerInput) {
 export async function updateCustomer(id: string, input: CustomerInput) {
   return run(async () => {
     await requireAdmin();
-    await db.update(customers).set(cleanCustomer(input)).where(eq(customers.id, id));
+    // Editing a customer never changes which Aquisa customer it came from.
+    const data = cleanCustomer(input);
+    delete data.aquisaId;
+    await db.update(customers).set(data).where(eq(customers.id, id));
     refresh();
     return null;
   });
