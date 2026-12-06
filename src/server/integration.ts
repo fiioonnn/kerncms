@@ -204,6 +204,35 @@ export async function inspectSite(ref: SiteRef) {
   }
 }
 
+/* ---------- Customers ---------- */
+
+/**
+ * Creates (or finds) just the customer, before its website exists. Safe to repeat: an existing id is
+ * used as it is, and the customer made from the same Aquisa id before is the one meant.
+ */
+export async function ensureCustomer(customer: CustomerRef) {
+  let customerId = customer.id;
+  if (customerId) {
+    const [row] = await db.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId)).limit(1);
+    if (!row) return fail("Diesen Kunden gibt es nicht.", 404);
+  } else if (customer.externalId) {
+    const [row] = await db.select({ id: customers.id }).from(customers).where(eq(customers.aquisaId, customer.externalId)).limit(1);
+    customerId = row?.id ?? null;
+  }
+  let created = false;
+  if (!customerId) {
+    const [row] = await db
+      .insert(customers)
+      .values({ ...customer.data!, ...(customer.externalId ? { aquisaId: customer.externalId } : {}) })
+      .returning({ id: customers.id });
+    customerId = row.id;
+    created = true;
+    refresh();
+  }
+  const origin = await cmsOrigin(null);
+  return reply({ ok: true, customerId, created: { customer: created }, customerUrl: `${origin}/admin/customers/${customerId}` });
+}
+
 /* ---------- Linking ---------- */
 
 /**

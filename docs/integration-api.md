@@ -104,6 +104,15 @@ Statuscodes: `200` (auch bei `ok:false`, wenn der Fehler am Repository oder an d
 fehlerhafte Anfrage, `401`/`403` Auth, `404` unbekannte `customer.id`, `409` Website gehört einem anderen Kunden,
 `413` Body über 20 KB, `502`/`500` Klon- oder Serverfehler.
 
+## POST /api/integration/customer
+
+Legt nur den Kunden an, noch ohne Website (die kommt später über `link`). Wiederholbar: `customer` wie bei `link`;
+gibt es zur `externalId` schon einen Kunden, ist das der Kunde.
+
+```json
+{ "ok": true, "customerId": "…", "created": { "customer": true }, "customerUrl": "https://app.kerncms.com/admin/customers/…" }
+```
+
 ## Die andere Richtung: kerncms liest Aquisas Kundenliste
 
 Unter `Admin → Aquisa` verbindet ein kerncms-Administrator kerncms mit Aquisa (OAuth gegen Aquisas
