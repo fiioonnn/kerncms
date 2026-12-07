@@ -10,7 +10,7 @@ import { media, mediaFolders, type MediaLocation, trash } from "@/db/schema";
 import type { KernConfig, MediaItem } from "@/lib/kern-types";
 import { S3_BUCKET, s3 } from "@/lib/s3";
 import { type ChangeSet, safeJoin, slugify, statusOf } from "./content";
-import { cancelCleanup, scheduleCleanup, storeFor } from "./storage";
+import { cancelCleanup, scheduleCleanup, siteStorageConfig, storeFor } from "./storage";
 
 export const IMAGE_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
@@ -85,15 +85,43 @@ async function walkMedia(folder: string, prefix = ""): Promise<string[]> {
   return out;
 }
 
+/**
+ * Files that sit in the site's own bucket but were never uploaded through kerncms (so they have no row yet) get one.
+ * Failure is not fatal: the library then shows what it already knows.
+ */
+async function importBucketFiles(siteId: string) {
+  try {
+    if (!(await siteStorageConfig(siteId))) return;
+    const store = (await storeFor(siteId, "s3"))!;
+    const known = new Set((await db.select({ name: media.name }).from(media).where(eq(media.siteId, siteId))).map((r) => r.name));
+    const fresh = (await store.list()).filter((o) => !known.has(o.name) && FILE_TYPES[path.extname(o.name).toLowerCase()]);
+    if (!fresh.length) return;
+    await db
+      .insert(media)
+      .values(fresh.map((o) => ({ siteId, name: o.name, location: "s3" as const, url: store.url(o.name), size: o.size, updatedAt: o.modified })))
+      .onConflictDoNothing();
+  } catch (error) {
+    console.warn("[kern] Bucket konnte nicht gelesen werden:", (error as Error).message);
+  }
+}
+
 export async function listMedia(siteId: string, dir: string, config: KernConfig, changes: ChangeSet): Promise<MediaItem[]> {
   const folder = safeJoin(dir, config.media.dir);
+  await importBucketFiles(siteId);
   const [names, metaRows, corpus] = await Promise.all([
     walkMedia(folder),
     db.select().from(media).where(eq(media.siteId, siteId)),
     contentCorpus(dir, config),
   ]);
   const metaByName = new Map(metaRows.map((row) => [row.name, row]));
-  const usedIn = (value: string) => corpus.filter((c) => c.text.includes(value)).map((c) => c.rel);
+  const usedIn = (value: string) => {
+    // Content may hold a URL with spaces as typed, or percent-encoded.
+    let plain = value;
+    try {
+      plain = decodeURI(value);
+    } catch {}
+    return corpus.filter((c) => c.text.includes(value) || c.text.includes(plain)).map((c) => c.rel);
+  };
   const repoItems = await Promise.all(
     names
       .filter((name) => FILE_TYPES[path.extname(name).toLowerCase()])

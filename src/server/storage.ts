@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { and, eq, isNotNull, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { mediaCleanup, type MediaLocation, siteStorage } from "@/db/schema";
@@ -20,7 +20,11 @@ export type RemoteStore = {
   get(name: string): Promise<Buffer>;
   /** Deletes by object key (as stored in media_cleanup). */
   deleteKey(key: string): Promise<void>;
+  /** Every object below the store's prefix; names are relative to it and may contain "/". */
+  list(): Promise<{ name: string; size: number; modified: Date }[]>;
 };
+
+const encodePath = (name: string) => name.split("/").map(encodeURIComponent).join("/");
 
 /** Used in commit messages: "16 Mediendateien in den kerncms-Speicher verschoben". */
 export const LOCATION_INTO: Record<MediaLocation, string> = {
@@ -40,7 +44,7 @@ async function bodyToBuffer(body: unknown) {
   return Buffer.from(bytes);
 }
 
-function bucketStore(location: RemoteStore["location"], client: S3Client, bucket: string, keyOf: (name: string) => string, urlOf: (name: string) => string): RemoteStore {
+function bucketStore(location: RemoteStore["location"], client: S3Client, bucket: string, prefix: string, keyOf: (name: string) => string, urlOf: (name: string) => string): RemoteStore {
   return {
     location,
     key: keyOf,
@@ -55,6 +59,19 @@ function bucketStore(location: RemoteStore["location"], client: S3Client, bucket
     async deleteKey(key) {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
+    async list() {
+      const out: { name: string; size: number; modified: Date }[] = [];
+      let token: string | undefined;
+      do {
+        const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
+        for (const obj of page.Contents ?? []) {
+          if (!obj.Key || obj.Key.endsWith("/")) continue;
+          out.push({ name: obj.Key.slice(prefix.length), size: obj.Size ?? 0, modified: obj.LastModified ?? new Date() });
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token);
+      return out;
+    },
   };
 }
 
@@ -63,6 +80,7 @@ export function cmsStore(siteId: string): RemoteStore {
     "cms",
     s3,
     S3_BUCKET,
+    `sites/${siteId}/files/`,
     (name) => `sites/${siteId}/files/${name}`,
     (name) => `${publicCmsUrl()}/files/${siteId}/${encodeURIComponent(name)}`,
   );
@@ -97,8 +115,9 @@ export function customStore(config: SiteStorageConfig): RemoteStore {
     "s3",
     client,
     config.bucket,
+    prefix,
     (name) => `${prefix}${name}`,
-    (name) => `${base}/${prefix}${encodeURIComponent(name)}`,
+    (name) => `${base}/${prefix}${encodePath(name)}`,
   );
 }
 
