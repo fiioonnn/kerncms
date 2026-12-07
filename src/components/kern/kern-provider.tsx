@@ -57,8 +57,8 @@ export function useCan(min: RoleName) {
 export function mediaSrc(value: string | undefined | null, mediaPrefix = "/media/") {
   if (!value) return "";
   if (/^(https?:)?\/\//.test(value) || value.startsWith("data:")) return value;
-  if (value.startsWith(mediaPrefix)) return `/api/media/${encodeURIComponent(value.slice(mediaPrefix.length))}`;
-  if (!value.startsWith("/")) return `/api/media/${encodeURIComponent(value)}`;
+  if (value.startsWith(mediaPrefix)) return `/api/media/${value.slice(mediaPrefix.length).split("/").map(encodeURIComponent).join("/")}`;
+  if (!value.startsWith("/")) return `/api/media/${value.split("/").map(encodeURIComponent).join("/")}`;
   // Other site paths (/logo.svg) live in the site's public folder, not in the CMS.
   return `/api/site-file?path=${encodeURIComponent(value)}`;
 }

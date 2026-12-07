@@ -73,10 +73,22 @@ export async function contentCorpus(dir: string, config: KernConfig) {
   return files;
 }
 
+/** Every file below a folder as a "/"-separated path, subfolders included (hidden folders and node_modules are skipped). */
+async function walkMedia(folder: string, prefix = ""): Promise<string[]> {
+  if (!existsSync(folder)) return [];
+  const out: string[] = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    if (entry.isDirectory()) out.push(...(await walkMedia(path.join(folder, entry.name), `${prefix}${entry.name}/`)));
+    else out.push(`${prefix}${entry.name}`);
+  }
+  return out;
+}
+
 export async function listMedia(siteId: string, dir: string, config: KernConfig, changes: ChangeSet): Promise<MediaItem[]> {
   const folder = safeJoin(dir, config.media.dir);
   const [names, metaRows, corpus] = await Promise.all([
-    existsSync(folder) ? readdir(folder) : Promise.resolve([] as string[]),
+    walkMedia(folder),
     db.select().from(media).where(eq(media.siteId, siteId)),
     contentCorpus(dir, config),
   ]);
@@ -84,7 +96,7 @@ export async function listMedia(siteId: string, dir: string, config: KernConfig,
   const usedIn = (value: string) => corpus.filter((c) => c.text.includes(value)).map((c) => c.rel);
   const repoItems = await Promise.all(
     names
-      .filter((name) => !name.startsWith(".") && FILE_TYPES[path.extname(name).toLowerCase()])
+      .filter((name) => FILE_TYPES[path.extname(name).toLowerCase()])
       .map(async (name): Promise<MediaItem> => {
         const file = path.join(folder, name);
         const info = await stat(file);
@@ -94,7 +106,7 @@ export async function listMedia(siteId: string, dir: string, config: KernConfig,
         const rel = path.posix.join(config.media.dir, name);
         return {
           name,
-          src: `/api/media/${encodeURIComponent(name)}?v=${Math.round(info.mtimeMs)}`,
+          src: `/api/media/${name.split("/").map(encodeURIComponent).join("/")}?v=${Math.round(info.mtimeMs)}`,
           value,
           location: "repo",
           size: info.size,
@@ -140,7 +152,8 @@ export async function listMedia(siteId: string, dir: string, config: KernConfig,
 }
 
 export function mediaPath(dir: string, config: KernConfig, name: string) {
-  if (!name || name.includes("/") || name.includes("\\") || name.startsWith(".")) throw new Error("Ungültiger Dateiname.");
+  // Names are paths below the media folder ("team/anna.jpg"); no empty, hidden or parent segments.
+  if (!name || name.includes("\\") || name.split("/").some((part) => !part || part.startsWith("."))) throw new Error("Ungültiger Dateiname.");
   return safeJoin(dir, path.posix.join(config.media.dir, name));
 }
 
@@ -152,11 +165,13 @@ function cleanFileName(original: string) {
 
 export async function uniqueMediaName(siteId: string, dir: string, config: KernConfig, original: string) {
   const { base, ext } = cleanFileName(original);
+  const subdir = path.posix.dirname(original.replace(/\\/g, "/"));
+  const prefix = subdir === "." ? "" : `${subdir}/`;
   const remote = new Set(
     (await db.select({ name: media.name }).from(media).where(and(eq(media.siteId, siteId), ne(media.location, "repo")))).map((r) => r.name),
   );
-  let name = base + ext;
-  for (let i = 2; existsSync(mediaPath(dir, config, name)) || remote.has(name); i++) name = `${base}-${i}${ext}`;
+  let name = prefix + base + ext;
+  for (let i = 2; existsSync(mediaPath(dir, config, name)) || remote.has(name); i++) name = `${prefix}${base}-${i}${ext}`;
   return name;
 }
 
