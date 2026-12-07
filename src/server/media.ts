@@ -85,16 +85,47 @@ async function walkMedia(folder: string, prefix = ""): Promise<string[]> {
   return out;
 }
 
+/** True if any content file mentions the URL, as written or percent-encoded. */
+function mentions(corpus: { text: string }[], url: string) {
+  let plain = url;
+  try {
+    plain = decodeURI(url);
+  } catch {}
+  return corpus.some((c) => c.text.includes(url) || c.text.includes(plain));
+}
+
 /**
- * Files that sit in the site's own bucket but were never uploaded through kerncms (so they have no row yet) get one.
+ * Files of the site's own bucket that its content already uses but that were never uploaded through kerncms
+ * (so they have no row yet) get one. A bucket can be shared between sites, so nothing is taken over just
+ * because it sits there: a file must be referenced by this site's own content.
  * Failure is not fatal: the library then shows what it already knows.
  */
-async function importBucketFiles(siteId: string) {
+async function importBucketFiles(siteId: string, corpus: { text: string }[]) {
   try {
     if (!(await siteStorageConfig(siteId))) return;
     const store = (await storeFor(siteId, "s3"))!;
-    const known = new Set((await db.select({ name: media.name }).from(media).where(eq(media.siteId, siteId))).map((r) => r.name));
-    const fresh = (await store.list()).filter((o) => !known.has(o.name) && FILE_TYPES[path.extname(o.name).toLowerCase()]);
+    const rows = await db.select().from(media).where(eq(media.siteId, siteId));
+    // Undo earlier over-eager imports: untouched, unreferenced rows that only carry a bucket listing's data.
+    const stray = rows.filter(
+      (r) =>
+        r.location === "s3" &&
+        r.url &&
+        !r.uploadedBy &&
+        r.width === null &&
+        r.height === null &&
+        !r.alt &&
+        !r.caption &&
+        !r.folder &&
+        !r.tags.length &&
+        !mentions(corpus, r.url),
+    );
+    if (stray.length) {
+      await db.delete(media).where(and(eq(media.siteId, siteId), inArray(media.name, stray.map((r) => r.name))));
+    }
+    const known = new Set(rows.map((r) => r.name));
+    const fresh = (await store.list()).filter(
+      (o) => !known.has(o.name) && FILE_TYPES[path.extname(o.name).toLowerCase()] && mentions(corpus, store.url(o.name)),
+    );
     if (!fresh.length) return;
     await db
       .insert(media)
@@ -107,12 +138,9 @@ async function importBucketFiles(siteId: string) {
 
 export async function listMedia(siteId: string, dir: string, config: KernConfig, changes: ChangeSet): Promise<MediaItem[]> {
   const folder = safeJoin(dir, config.media.dir);
-  await importBucketFiles(siteId);
-  const [names, metaRows, corpus] = await Promise.all([
-    walkMedia(folder),
-    db.select().from(media).where(eq(media.siteId, siteId)),
-    contentCorpus(dir, config),
-  ]);
+  const corpus = await contentCorpus(dir, config);
+  await importBucketFiles(siteId, corpus);
+  const [names, metaRows] = await Promise.all([walkMedia(folder), db.select().from(media).where(eq(media.siteId, siteId))]);
   const metaByName = new Map(metaRows.map((row) => [row.name, row]));
   const usedIn = (value: string) => {
     // Content may hold a URL with spaces as typed, or percent-encoded.
