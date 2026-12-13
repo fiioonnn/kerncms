@@ -32,6 +32,12 @@ services:
       RUSTFS_CONSOLE_ENABLE: "false"
     volumes:
       - storage-data:/data
+    # Unique name: the app also sits on the shared dokploy-network, where another project's
+    # service called "storage" would otherwise answer for it ("connect ECONNREFUSED 10.0.x.x:9000").
+    networks:
+      default:
+        aliases:
+          - kern-storage
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
       interval: 5s
@@ -52,8 +58,8 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        aws --endpoint-url http://storage:9000 s3api head-bucket --bucket "$$S3_BUCKET" 2>/dev/null
-        || aws --endpoint-url http://storage:9000 s3 mb "s3://$$S3_BUCKET"
+        aws --endpoint-url http://kern-storage:9000 s3api head-bucket --bucket "$$S3_BUCKET" 2>/dev/null
+        || aws --endpoint-url http://kern-storage:9000 s3 mb "s3://$$S3_BUCKET"
     restart: "no"
 
   # Applies the database migrations, then exits. The app waits for it.
@@ -80,7 +86,7 @@ services:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-kern}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt}@postgres:5432/${POSTGRES_DB:-kern}
-      S3_ENDPOINT: http://storage:9000
+      S3_ENDPOINT: http://kern-storage:9000
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-kernadmin}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY fehlt}
