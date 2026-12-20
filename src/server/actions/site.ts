@@ -1,6 +1,6 @@
 "use server";
 
-import { can, mayChangeVersion, mayPublish } from "@/lib/permissions";
+import { can, mayReadSiteFile, mayChangeVersion, mayPublish } from "@/lib/permissions";
 import { withTeam } from "../team-access";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -14,7 +14,7 @@ import { approvals, formSubmissions, media, type MediaLocation, memberships, sit
 import { locateMedia, writeMedia } from "../media";
 import { run } from "../action";
 import { safeJoin } from "../content";
-import { startPublish } from "../deploy";
+import { inspectLive, remoteDraftTip, startPublish } from "../deploy";
 import { commit, discard, DRAFT_BRANCH, git, uncommittedFiles, unpublishedFiles, withSiteLock, worktreeDir } from "../git";
 import { restartDraft } from "../draft-reset";
 import { dismiss, markRead, notify } from "../notifications";
@@ -138,13 +138,40 @@ export async function restartPreview() {
 
 /* ---------- Publishing ---------- */
 
-export async function publish(message?: string) {
+export async function checkPublication() {
+  return run(async () => {
+    const ws = await getWorkspace();
+    if (!mayPublish(ws, ws.site.requireApproval) && !can(ws, "approval.review")) throw new ForbiddenError();
+    const { revision, changes } = await withSiteLock(ws.site.id, () => inspectLive(ws.site, ws.dir), { backup: false });
+    const visible = changes.filter(c => mayReadSiteFile(ws, c.file) && (!c.original || mayReadSiteFile(ws, c.original)));
+    return { revision, changes: visible, hidden: changes.length - visible.length };
+  });
+}
+
+export async function incomingDiff(live: string, file: string) {
+  return run(async () => {
+    const ws = await getWorkspace();
+    if (!mayPublish(ws, ws.site.requireApproval) && !can(ws, "approval.review")) throw new ForbiddenError();
+    if (!mayReadSiteFile(ws, file) || !/^[a-f0-9]{40}$/.test(live) || (live !== (await git(ws.dir, ["rev-parse", ws.site.branch])).trim() && live !== await remoteDraftTip(ws.site, ws.dir))) {
+      throw new Error("Bitte prüfen Sie den Live-Stand erneut.");
+    }
+    const base = (await git(ws.dir, ["merge-base", DRAFT_BRANCH, live])).trim();
+    const flags = ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative"];
+    const refs = [base, live, "--", file];
+    const names = await git(ws.dir, [...flags, "--name-only", "-z", ...refs]);
+    if (names !== file + "\0") throw new ForbiddenError();
+    const patch = await git(ws.dir, [...flags, "-U2", ...refs]);
+    return patch.length > 24000 ? patch.slice(0, 24000) + "\n… Vorschau gekürzt" : patch;
+  });
+}
+
+export async function publish(message?: string, reviewedLive?: string, retryId?: string) {
   return run(async () => {
     const ws = await getWorkspace("publish");
     if (!mayPublish(ws, ws.site.requireApproval)) {
       throw new Error("Auf dieser Website müssen Änderungen erst freigegeben werden.");
     }
-    const deployId = await startPublish(ws.site, ws.dir, ws.config, author(ws), message?.trim() || "Änderungen veröffentlicht");
+    const deployId = await startPublish(ws.site, ws.dir, ws.config, author(ws), message?.trim() || "Änderungen veröffentlicht", reviewedLive, retryId);
     refresh();
     return { deployId };
   });
@@ -189,12 +216,16 @@ export async function requestApproval(input: { title: string; note: string }) {
   });
 }
 
-export async function reviewApproval(id: string, decision: "approved" | "rejected", comment?: string) {
+export async function reviewApproval(id: string, decision: "approved" | "rejected", comment?: string, reviewedLive?: string) {
   return run(async () => {
     const ws = await getWorkspace("approval.review");
     if (decision !== "approved" && decision !== "rejected") throw new Error("Ungültige Entscheidung.");
     const [approval] = await db.select().from(approvals).where(and(eq(approvals.id, id), eq(approvals.siteId, ws.site.id)));
     if (!approval || approval.status !== "open") throw new Error("Diese Anfrage ist schon erledigt.");
+    let deployId: string | null = null;
+    if (decision === "approved") {
+      deployId = await startPublish(ws.site, ws.dir, ws.config, author(ws), approval.title, reviewedLive);
+    }
     await db
       .update(approvals)
       .set({ status: decision, reviewedBy: ws.user.id, reviewedAt: new Date(), comment: comment?.trim() || null })
@@ -207,10 +238,6 @@ export async function reviewApproval(id: string, decision: "approved" | "rejecte
         decision === "approved" ? `„${approval.title}“ wurde freigegeben` : `„${approval.title}“ wurde abgelehnt`,
         `/approvals?open=${approval.id}`,
       );
-    }
-    let deployId: string | null = null;
-    if (decision === "approved") {
-      deployId = await startPublish(ws.site, ws.dir, ws.config, author(ws), approval.title);
     }
     refresh();
     return { deployId };

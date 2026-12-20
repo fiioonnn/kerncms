@@ -14,6 +14,7 @@ import { Description, Field, Input, Label, Textarea } from "@/components/ui/fiel
 import { Tab, Tabs, TabsList } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { usePublicationCheck } from "@/components/actions/publication-check";
 import { requestApproval, reviewApproval } from "@/server/actions/site";
 
 type Status = "open" | "approved" | "rejected";
@@ -87,9 +88,12 @@ export function ApprovalsView({ requests, pendingFiles }: { requests: ApprovalRo
   const list = requests.filter((r) => r.status === tab);
   const selected = list.find((r) => r.id === selectedId) ?? list[0];
 
+  const check = usePublicationCheck(canReview && selected?.status === "open" ? selected.id : null);
+
   function review(r: ApprovalRow, decision: "approved" | "rejected", comment?: string) {
     startTransition(async () => {
-      const result = await reviewApproval(r.id, decision, comment);
+      const result = await reviewApproval(r.id, decision, comment, check.live);
+      if (!result.ok) check.retry();
       if (!result.ok) return void toast.error("Das hat nicht geklappt", { description: result.error });
       if (decision === "approved") toast.success("Freigegeben", { description: `„${r.title}“ wird jetzt veröffentlicht.` });
       else toast.info("Abgelehnt", { description: `${r.requestedBy ?? "Die Person"} wird benachrichtigt.` });
@@ -222,13 +226,14 @@ export function ApprovalsView({ requests, pendingFiles }: { requests: ApprovalRo
                 </div>
               )}
 
+              {check.notice}
               {selected.status === "open" && canReview && (
                 <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-6">
                   <Button variant="secondary" onClick={() => setRejectOpen(true)} disabled={pending}>
                     <X />
                     Ablehnen
                   </Button>
-                  <Button onClick={() => review(selected, "approved")} disabled={pending}>
+                  <Button onClick={() => review(selected, "approved")} disabled={pending || check.blocked}>
                     <Check />
                     Freigeben und veröffentlichen
                   </Button>

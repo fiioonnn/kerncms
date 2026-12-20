@@ -1,3 +1,4 @@
+import { withSiteLock } from "@/server/git";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   const repo = payload.repository?.full_name;
   if (repo) {
     const matches = await db.select().from(sites).where(and(eq(sites.githubRepo, repo), eq(sites.source, "github")));
-    for (const site of matches) void fetchRemote(site).catch(() => {});
+    for (const site of matches) void withSiteLock(site.id, () => fetchRemote(site), { backup: false }).catch(() => {});
   }
   return new Response("ok", { status: 202 });
 }

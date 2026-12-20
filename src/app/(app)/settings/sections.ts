@@ -111,6 +111,7 @@ export function searchableSettings(ctx: Parameters<typeof settingsSections>[0] &
   add("embed", "domains", "Weitere Domains", "Staging hinzufügen entfernen");
   add("schema", "schema", "Website-Schema", "Konfiguration YAML Bausteine Sammlungen Informationen Formulare");
   add("repository", "source", ctx.site?.source === "local" ? "Lokaler Ordner" : "GitHub-Repository", "Git Pfad");
+  add("repository", "restore-version", "Version wiederherstellen", "Zurücksetzen Verlauf Git Entwurf");
   add("repository", "branches", "Branches", "Entwurf Live Git");
   if (can(ctx, "draft.clear")) add("danger", "discard", "Alle Änderungen verwerfen", "Entwurf zurücksetzen");
   if (ctx.user.isAdmin) add("danger", "disconnect", "Website trennen", "entfernen löschen");

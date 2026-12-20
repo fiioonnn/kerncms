@@ -1,7 +1,8 @@
 import "server-only";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { mkdtemp, rm, lstat, mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import type { Site } from "@/db/schema";
 
@@ -76,14 +77,14 @@ export function gitShowBuffer(cwd: string, spec: string) {
 
 const locks = ((globalThis as { __kernLocks?: Map<string, Promise<unknown>> }).__kernLocks ??= new Map());
 
-export function withSiteLock<T>(siteId: string, fn: () => Promise<T>): Promise<T> {
+export function withSiteLock<T>(siteId: string, fn: () => Promise<T>, { backup = true } = {}): Promise<T> {
   const previous = locks.get(siteId) ?? Promise.resolve();
   const next = previous
     .catch(() => {})
     .then(fn)
     .then((result: T) => {
       // GitHub sites: back up the draft branch shortly after every change.
-      void import("./github").then((m) => m.pushDraftSoon(siteId));
+      if (backup) void import("./github").then((m) => m.pushDraftSoon(siteId));
       return result;
     });
   locks.set(
@@ -235,7 +236,11 @@ export async function discard(dir: string, files: string[]) {
 
 /** Files that differ between the live branch and the draft branch (committed), relative to `dir`. */
 export async function draftChanges(dir: string, liveBranch: string) {
-  const out = await git(dir, ["diff", "--name-status", "-z", "--relative", `${liveBranch}...${DRAFT_BRANCH}`]);
+  return changesBetween(dir, `${liveBranch}...${DRAFT_BRANCH}`);
+}
+
+export async function changesBetween(dir: string, range: string) {
+  const out = await git(dir, ["diff", "--name-status", "-z", "--relative", range, "--", "."]);
   const parts = out.split("\0");
   const changes: { status: "A" | "M" | "D" | "R"; file: string; original?: string }[] = [];
   for (let i = 0; i < parts.length - 1;) {
@@ -280,6 +285,8 @@ export function followLiveSoon(siteId: string, dir: string, liveBranch: string, 
   void withSiteLock(siteId, async () => {
     const behind = (await git(dir, ["rev-list", "--count", `${DRAFT_BRANCH}..${liveBranch}`])).trim();
     if (behind === "0") return;
+    // Pending drafts must review incoming changes before merging.
+    if ((await uncommittedFiles(dir)).length || (await git(dir, ["rev-list", "-1", `${liveBranch}..${DRAFT_BRANCH}`])).trim()) return;
     // Dry run first: never start a merge that would conflict.
     try {
       await git(dir, ["merge-tree", "--write-tree", DRAFT_BRANCH, liveBranch]);
@@ -300,7 +307,8 @@ export function followLiveSoon(siteId: string, dir: string, liveBranch: string, 
  * Publishes the draft: merges kern/draft into the live branch.
  * Works whether or not the live branch is checked out in the developer's repo.
  */
-export async function publishDraft(repo: string, liveBranch: string, message: string, author: Author) {
+export async function publishDraft(repo: string, liveBranch: string, message: string, author: Author, expectedLive: string) {
+  if ((await git(repo, ["rev-parse", liveBranch])).trim() !== expectedLive) throw new Error("Live-Stand geändert. Bitte erneut prüfen.");
   const bare = (await git(repo, ["rev-parse", "--is-bare-repository"])).trim() === "true";
   const current = bare ? "" : (await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
   if (current === liveBranch) {
@@ -308,10 +316,10 @@ export async function publishDraft(repo: string, liveBranch: string, message: st
     await git(repo, ["merge", "--no-ff", "-q", DRAFT_BRANCH, "-m", message], { env: authorEnv(author) });
   } else {
     // Not checked out: build the merge commit without touching any working tree.
-    const tree = (await git(repo, ["merge-tree", "--write-tree", liveBranch, DRAFT_BRANCH])).split("\n")[0].trim();
-    const parents = ["-p", liveBranch, "-p", DRAFT_BRANCH];
+    const tree = (await git(repo, ["merge-tree", "--write-tree", expectedLive, DRAFT_BRANCH])).split("\n")[0].trim();
+    const parents = ["-p", expectedLive, "-p", DRAFT_BRANCH];
     const sha = (await git(repo, ["commit-tree", tree, ...parents, "-m", message], { env: authorEnv(author) })).trim();
-    await git(repo, ["update-ref", `refs/heads/${liveBranch}`, sha]);
+    await git(repo, ["update-ref", `refs/heads/${liveBranch}`, sha, expectedLive]);
   }
   return (await git(repo, ["rev-parse", liveBranch])).trim();
 }
@@ -319,11 +327,12 @@ export async function publishDraft(repo: string, liveBranch: string, message: st
 export type LogEntry = { sha: string; author: string; email: string; date: string; message: string; files: string[] };
 
 /** Commits on `ref` (only those touching `dir` when it is a monorepo folder), file paths relative to `dir`. */
-export async function log(dir: string, opts: { ref?: string; file?: string; limit?: number; skip?: number } = {}) {
+export async function log(dir: string, opts: { ref?: string; file?: string; limit?: number; skip?: number; firstParent?: boolean } = {}) {
   const prefix = await repoPrefix(dir);
   const args = [
     "--literal-pathspecs", "log",
     "--relative",
+    ...(opts.firstParent ? ["--first-parent"] : []),
     opts.ref ?? "HEAD",
     `--max-count=${opts.limit ?? 50}`,
     `--skip=${opts.skip ?? 0}`,
@@ -369,3 +378,24 @@ export async function resetDraftToLive(site: Site) {
   return backup;
 }
 
+
+// Build a new draft commit in an isolated index. Never rewind a shared branch.
+export async function restoreSnapshot(dir: string, target: string, head: string, author: Author) {
+  if ((await git(dir, ["symbolic-ref", "--short", "HEAD"])).trim() !== DRAFT_BRANCH ||
+      (await git(dir, ["rev-parse", "HEAD"])).trim() !== head ||
+      (await uncommittedFiles(dir)).length) {
+    throw new Error("Der Entwurf wurde geändert. Bitte speichern Sie und laden Sie die Versionen erneut.");
+  }
+  const temp = await mkdtemp(path.join(tmpdir(), "kern-restore-"));
+  const env = { GIT_INDEX_FILE: path.join(temp, "index") };
+  try {
+    await git(dir, ["read-tree", head], { env });
+    await git(dir, ["restore", "--staged", "--source=" + target, "--", "."], { env });
+    const tree = (await git(dir, ["write-tree"], { env })).trim();
+    const sha = (await git(dir, ["commit-tree", tree, "-p", head, "-m", "Version " + target.slice(0, 7) + " wiederhergestellt"], { env: authorEnv(author) })).trim();
+    await git(dir, ["merge", "--ff-only", "--no-overwrite-ignore", sha], { env: authorEnv(author) });
+    return sha;
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}

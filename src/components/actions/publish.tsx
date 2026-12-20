@@ -1,9 +1,10 @@
 "use client";
 
+import { usePublicationCheck } from "./publication-check";
 import { mayPublish } from "@/lib/permissions";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
-import { Check, ChevronDown, CloudUpload, Loader2, Send } from "lucide-react";
+import { Check, ChevronDown, CloudUpload, RotateCw, Loader2, Send } from "lucide-react";
 import { PendingComparison } from "@/components/history/pending-comparison";
 import { useKern } from "@/components/kern/kern-provider";
 import { pendingFiles, refreshStatus, useStatus } from "@/components/history/use-status";
@@ -44,6 +45,7 @@ export function describeFile(file: string, kern: Pick<KernClientData, "config" |
  * When the site requires approval and the user is an editor, it sends a request instead.
  */
 export function PublishButton({
+  retry,
   label,
   variant = "primary",
   size = "md",
@@ -51,6 +53,7 @@ export function PublishButton({
   showDone,
   showCount,
 }: {
+  retry?: { id: string; message: string };
   label?: string;
   /** With nothing to publish, show a quiet "Veröffentlicht ✓" instead of a disabled button. */
   showDone?: boolean;
@@ -66,17 +69,18 @@ export function PublishButton({
   const status = useStatus();
   const files = pendingFiles(status);
   const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(retry?.message ?? "");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const needsApproval = !mayPublish(kern, kern.site.requireApproval);
+  const check = usePublicationCheck(open && !needsApproval ? kern.site.id : null);
   const canPublish = !needsApproval || kern.permissions.includes("approval.request");
   const running = status?.deploy?.status === "running";
   const buttonLabel = label ?? (needsApproval ? "Zur Freigabe senden" : "Veröffentlichen");
 
-  if (!canPublish) return null;
+  if (!canPublish || (retry && needsApproval)) return null;
 
   if (running) {
     return (
@@ -92,8 +96,9 @@ export function PublishButton({
     startTransition(async () => {
       const result = needsApproval
         ? await requestApproval({ title: message, note })
-        : await publish(message);
+        : await publish(message, check.live, retry?.id);
       if (!result.ok) {
+        if (!needsApproval) check.retry();
         setError(result.error);
         return;
       }
@@ -112,7 +117,7 @@ export function PublishButton({
   const showBadge = showCount && count > 0;
   const actionLabel = showBadge ? `${buttonLabel} · ${count === 1 ? "1 offene Änderung" : `${count} offene Änderungen`}` : buttonLabel;
 
-  if (showDone && status !== null && count === 0) {
+  if (showDone && !retry && status !== null && count === 0) {
     return (
       <span
         role="status"
@@ -138,17 +143,17 @@ export function PublishButton({
         else setError(null);
       }}
     >
-      <Tooltip label={status !== null && count === 0 ? "Keine offenen Änderungen" : actionLabel}>
+      <Tooltip label={!retry && status !== null && count === 0 ? "Keine offenen Änderungen" : actionLabel}>
         <Button
           variant={variant}
           size={size}
           className={cn(className, showBadge && "relative")}
           aria-label={actionLabel}
-          disabled={status !== null && count === 0}
-          onClick={() => setOpen(true)}
+          disabled={!retry && status !== null && count === 0}
+          onClick={() => { check.retry(); setOpen(true); }}
         >
-          {needsApproval ? <Send /> : <CloudUpload strokeWidth={1.75} aria-hidden />}
-          <span className="@max-3xl/topbar:sr-only">{buttonLabel}</span>
+          {retry ? <RotateCw /> : needsApproval ? <Send /> : <CloudUpload strokeWidth={1.75} aria-hidden />}
+          <span className={retry ? undefined : "@max-3xl/topbar:sr-only"}>{buttonLabel}</span>
           {showBadge && (
             <span
               aria-hidden
@@ -162,7 +167,7 @@ export function PublishButton({
       <DialogContent
         size="xl"
         initialFocus={false}
-        title={needsApproval ? "Zur Freigabe senden" : count === 1 ? "1 Änderung veröffentlichen" : `${count} Änderungen veröffentlichen`}
+        title={retry ? "Veröffentlichung erneut versuchen" : needsApproval ? "Zur Freigabe senden" : count === 1 ? "1 Änderung veröffentlichen" : `${count} Änderungen veröffentlichen`}
         description={
           needsApproval
             ? "Ein Admin prüft die Änderungen und stellt sie live."
@@ -173,16 +178,17 @@ export function PublishButton({
             <DialogClose className={buttonStyles({ variant: "secondary" })} disabled={pending}>
               Abbrechen
             </DialogClose>
-            <Button onClick={submit} disabled={pending || count === 0}>
+            <Button onClick={submit} disabled={pending || check.blocked || (!retry && count === 0)}>
               {pending && <Loader2 className="animate-spin" />}
-              {needsApproval ? "Senden" : "Jetzt veröffentlichen"}
+              {needsApproval ? "Senden" : check.incoming ? "Übernehmen und veröffentlichen" : "Jetzt veröffentlichen"}
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-5">
           <div className="h-[clamp(10rem,40dvh,26rem)] shrink-0 overflow-y-auto overscroll-contain rounded-xl border border-border [scrollbar-gutter:stable]">
-            <PendingList files={files} max={count} preview />
+            {check.notice}
+            {count ? <PendingList files={files} max={count} preview /> : <p className="p-4 text-sm text-muted">Der letzte Stand wird erneut mit Git abgeglichen.</p>}
           </div>
           <Field>
             <Label>{needsApproval ? "Titel" : "Beschreibung der Änderungen"}</Label>

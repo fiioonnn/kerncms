@@ -1,5 +1,6 @@
 "use client";
 
+import { PublishButton } from "@/components/actions/publish";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -77,7 +78,7 @@ export function DeployStatus() {
   if (!status) return null;
 
   const recent = Boolean(deploy?.finishedAt && status.fetchedAt - new Date(deploy.finishedAt).getTime() < 60_000);
-  if (deploy && (deploy.status === "running" || recent)) {
+  if (deploy && (deploy.status === "running" || deploy.status === "failed" || recent)) {
     const running = deploy.status === "running";
     const failed = deploy.status === "failed";
     const doneCount = deploy.steps.filter((s) => s.status === "done").length;
@@ -109,6 +110,7 @@ export function DeployStatus() {
             </div>
           </div>
           <Steps steps={deploy.steps} />
+          {failed && <PublishButton key={deploy.id} retry={deploy} label="Erneut versuchen" size="sm" className="mx-5 mb-4" />}
           <div className="border-t border-border px-5 py-3">
             <Link href="/website?tab=history" className="text-sm font-medium text-accent hover:underline">
               Alle Veröffentlichungen ansehen

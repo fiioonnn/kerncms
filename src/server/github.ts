@@ -10,7 +10,7 @@ import { db } from "@/db";
 import { githubApp, sites, type Site } from "@/db/schema";
 import { decrypt } from "./crypto";
 import { CONFIG_FILE } from "./config";
-import { DATA_DIR, DRAFT_BRANCH, git, showFile } from "./git";
+import { DATA_DIR, DRAFT_BRANCH, git, showFile, withSiteLock } from "./git";
 
 /** Top-level folder names that can hold a site (and be part of a branch name). */
 const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -249,7 +249,7 @@ export async function fetchRemote(site: Site) {
 
 export async function pushBranches(site: Site, branches: string[], opts: { force?: boolean } = {}) {
   const refspecs = branches.map((b) => `${opts.force ? "+" : ""}refs/heads/${b}:refs/heads/${b === DRAFT_BRANCH ? remoteDraftBranch(site) : b}`);
-  await remoteGit(site, ["push", "-q", "origin", ...refspecs]);
+  await remoteGit(site, ["push", "-q", ...(branches.length > 1 ? ["--atomic"] : []), "origin", ...refspecs]);
 }
 
 /* ---------- Background sync ---------- */
@@ -263,7 +263,7 @@ export function syncSoon(site: Site) {
   const last = lastSync.get(site.id) ?? 0;
   if (Date.now() - last < 60_000) return;
   lastSync.set(site.id, Date.now());
-  void fetchRemote(site).catch((error) => console.warn("[kern] GitHub-Abgleich fehlgeschlagen:", (error as Error).message));
+  void withSiteLock(site.id, () => fetchRemote(site), { backup: false }).catch((error) => console.warn("[kern] GitHub-Abgleich fehlgeschlagen:", (error as Error).message));
 }
 
 /** Pushes kern/draft a few seconds after the last save, so GitHub has a backup of unpublished work. */

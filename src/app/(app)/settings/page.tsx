@@ -21,6 +21,7 @@ import { PluginStore } from "./plugin-store";
 import { pluginCatalog } from "@/server/plugin-catalog";
 import { installedPlugins } from "@/server/plugins";
 import { GeneralSettings } from "./general";
+import { RepositoryRestore } from "./repository-restore";
 import { Redirects } from "./redirects";
 import { Schema } from "./schema";
 import { SettingsRow, SettingsSection } from "./settings-ui";
@@ -222,6 +223,7 @@ async function SettingsContent({ active }: { active: Exclude<Section, "team"> })
                 <BranchChip name={site.branch} tone="live" />
               </div>
             </SettingsRow>
+            {can(ctx, "history.restore") && can(ctx, "draft.clear") && ["owner", "admin"].includes(ctx.role) && <RepositoryRestore />}
           </SettingsSection>
 
           <SettingsActions>
