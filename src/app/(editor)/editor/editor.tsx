@@ -209,7 +209,14 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
   const [hintsEnabled, setHintsEnabled] = useState(() => {
     try { return localStorage.getItem(hintKey) !== "1"; } catch { return true; }
   });
+  const dismissedHint = useRef(false);
+  function acknowledgeHint() {
+    dismissedHint.current = true;
+    try { sessionStorage.setItem(hintKey, "1"); } catch { /* Keep the in-memory dismissal. */ }
+  }
   function changeHints(enabled: boolean) {
+    dismissedHint.current = false;
+    try { sessionStorage.removeItem(hintKey); } catch { /* Storage is optional. */ }
     setHintsEnabled(enabled);
     setHideHint(false);
     try {
@@ -669,7 +676,10 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
       return;
     }
     if (msg.type === "controlHint") {
-      if (!hintsEnabled) return;
+      if (!hintsEnabled || dismissedHint.current) return;
+      try {
+        if (sessionStorage.getItem(hintKey) === "1" || localStorage.getItem(hintKey) === "1") return;
+      } catch { /* Fall back to the current editor state. */ }
       setTouchHint(msg.touch === true);
       setHintOpen(true);
       return;
@@ -943,7 +953,7 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
           description={touchHint
             ? "Tippen Sie zum Bearbeiten. Halten Sie einen Link oder Button kurz gedrückt, um ihn zu öffnen oder die Aktion auszulösen."
             : "Mit einem Linksklick bearbeiten Sie den Inhalt. Mit einem Rechtsklick öffnen Sie einen Link oder lösen eine Aktion aus."}
-          footer={<DialogClose className={buttonStyles()}>Verstanden</DialogClose>}
+          footer={<DialogClose onClick={acknowledgeHint} className={buttonStyles()}>Verstanden</DialogClose>}
         >
           <Checkbox label="Nicht mehr anzeigen" checked={hideHint} onCheckedChange={setHideHint} />
         </DialogContent>
