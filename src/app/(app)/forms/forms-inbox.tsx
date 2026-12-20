@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Card, Table, Td, Th } from "@/components/ui/display";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Tabs } from "@base-ui/react/tabs";
 import { toast } from "@/components/ui/toast";
 import type { FormDef } from "@/lib/kern-types";
@@ -209,6 +209,14 @@ export function FormsInbox({
                     E-Mail-Einstellungen
                   </MenuItem>
                 )}
+                {tab === "spam" && spam.length > 0 && kern.permissions.includes("forms.delete") && (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem icon={Trash2} danger onClick={() => setConfirmSpamOpen(true)}>
+                      Alle löschen
+                    </MenuItem>
+                  </>
+                )}
               </MenuContent>
             </Menu>
           </div>
@@ -240,16 +248,7 @@ export function FormsInbox({
           <Tabs.Panel value="spam" className="pt-5">
             <Card>
               {spam.length ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
-                    <p className="min-w-0 flex-1 text-sm text-muted">Hier landen verdächtige Nachrichten, ohne E-Mail-Benachrichtigung.</p>
-                    {kern.permissions.includes("forms.delete") && <Button variant="ghost" size="sm" className="text-danger hover:bg-danger-soft" onClick={() => setConfirmSpamOpen(true)}>
-                      <Trash2 />
-                      Alle löschen
-                    </Button>}
-                  </div>
-                  <SubmissionTable rows={spam} showForm={!formKey} formOf={formOf} onOpen={openSubmission} />
-                </>
+                <SubmissionTable rows={spam} showForm={!formKey} formOf={formOf} onOpen={openSubmission} />
               ) : (
                 <EmptyState
                   icon={ShieldCheck}
