@@ -13,6 +13,8 @@ export const SKILL_NAME = "kerncms-astro";
 
 const FILES: Record<string, string> = {
   "SKILL.md": "skills/kerncms-astro/SKILL.md",
+  "references/plugins.md": "docs/plugins.md",
+  "references/website-informationen.md": "docs/website-informationen.md",
   "references/contract.md": "docs/kern-contract.md",
   "references/patterns.md": "skills/kerncms-astro/references/patterns.md",
 };
@@ -20,6 +22,7 @@ const FILES: Record<string, string> = {
 export const skillFiles = Object.keys(FILES);
 
 export async function readSkillFile(name: string) {
+  if (!Object.hasOwn(FILES, name)) return null;
   const source = FILES[name];
   if (!source) return null;
   return readFile(path.join(process.cwd(), source));

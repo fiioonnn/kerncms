@@ -1,6 +1,6 @@
 ---
 name: kerncms-astro
-description: Build or adapt an Astro website so customers can edit it in kerncms (Git-based visual CMS). Use whenever creating a new Astro site for a kerncms customer, converting an existing Astro site to kerncms, adding blocks, collections, globals or forms to such a site, or when a repo contains kern.config.yaml.
+description: Build or adapt an Astro website so customers can edit it in kerncms (Git-based visual CMS). Also use for kerncms plugin development. Use whenever creating a new Astro site for a kerncms customer, converting an existing Astro site to kerncms, adding blocks, collections, globals or forms to such a site, or when a repo contains kern.config.yaml.
 ---
 
 # Astro sites for kerncms
@@ -12,6 +12,12 @@ everywhere, with no hard-coded customer content left in components.
 
 Read `references/contract.md` before writing code. It is the authoritative contract (field types,
 file formats, markers, endpoints). `references/patterns.md` has working code for every piece.
+
+For website-wide information use `references/website-informationen.md`. For plugin packages
+and server adapters read `references/plugins.md`. With MCP, request `kerncms_guide` with
+part `plugins`, then use `validate_plugin_manifest` before building. Use `build_plugin_zip`
+with real assets or validate an existing archive with `validate_plugin_zip`. Publication is
+a separate superadmin action. A ZIP cannot register arbitrary executable server functions.
 
 If the **kerncms connector** is available (tools `validate_config`, `list_sites`, `get_site_config`,
 `read_content`), validate every `kern.config.yaml` you write with `validate_config`, and look at an

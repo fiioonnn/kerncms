@@ -67,3 +67,27 @@ Der Dispatcher prüft Website, Installation, Herkunft, HTTP-Methode und Anfragel
 - `GET test-kit/status` prüft die Erreichbarkeit ohne Schreibzugriff.
 - `POST test-kit/events` speichert ein Testereignis.
 - Die bisherigen POST-Adressen direkt unter der Plugin-ID bleiben kompatibel.
+
+## Plugins mit MCP entwickeln
+
+1. `kerncms_guide` mit `{"part":"plugins"}` liefert diese Anleitung. Das maschinenlesbare Schema ist als Ressource `kerncms://plugins/manifest.schema.json` und in der Werkzeugbeschreibung verfügbar. Für die Website-Informationen gibt es `{"part":"globals"}`.
+2. `list_plugins` liefert mit Plugin-Berechtigung den Store. Mit `{"site":"Website-ID"}` enthält jeder Eintrag zusätzlich die installierte Version oder `null`. Die Berechtigungen beziehen sich auf die angebotene Store-Version.
+3. `validate_plugin_manifest` erhält das JSON-Objekt unter `manifest` und nennt die benötigten Bildpfade. Die erlaubten Dateinamen bestehen aus Buchstaben (ASCII), Ziffern, Bindestrich und Unterstrich mit Endung .png, .jpg, .jpeg oder .webp. Bis zu drei Unterordner sind möglich. Das Manifest darf 32 KiB groß sein. Maximal 24 ZIP-Einträge und 8 MiB entpackt.
+4. `build_plugin_zip` erhält `manifest` und `assets`. Jeder Schlüssel in `assets` ist ein referenzierter Bildpfad. Der Wert enthält den vollständigen Base64-Inhalt ohne URL-Präfix. Das Ergebnis enthält `filename` und `zipBase64`. Die Base64-Daten einmal binär dekodieren und unter dem Dateinamen speichern. Bei großen Bildern und kleinen MCP-Kontextfenstern lokal packen.
+5. `validate_plugin_zip` erhält `zipBase64`. Aufbau und Validierung nutzen den Admin-Importer und geben unter anderem Seiten, Variablen, Endpunkte und Berechtigungen zurück. Versionskonflikte werden erst beim Veröffentlichen und Website-Konflikte bei der Installation geprüft. Kein MCP-Werkzeug veröffentlicht oder installiert ein Paket.
+
+### Schnittstellen programmierter Plugins
+
+Die folgenden Methoden gehören zur internen Server-API. Der jeweilige Scope und die Benutzerrechte gelten gemeinsam. ZIP-Pakete können diese Methoden nicht direkt aufrufen.
+
+| Scope | Methoden |
+| --- | --- |
+| site | website() |
+| customer | customer() |
+| pages | pages.list, pages.read, pages.create, pages.save, pages.settings, blocks.definitions, blocks.create, blocks.append |
+| globals | globals.list, globals.save |
+| entries | collections.list, collections.entries, collections.read, collections.save |
+| media | media() |
+| team | team() |
+| forms | forms() |
+| storage | storage.list, storage.add, storage.remove |

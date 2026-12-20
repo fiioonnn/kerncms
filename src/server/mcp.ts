@@ -4,13 +4,18 @@ import path from "node:path";
 import { and, asc, eq } from "drizzle-orm";
 import { effective } from "@/lib/permissions";
 import { db } from "@/db";
-import { memberships, siteRoles, sites, type Role, type Site } from "@/db/schema";
+import { memberships, siteRoles, sites, users, type Role, type Site } from "@/db/schema";
 import { CONFIG_FILE, findCollection, findGlobal, loadConfig, parseConfig } from "./config";
 import { getChangeSet, listEntries, listPages, readEntry, readGlobal, readPage } from "./content";
 import { appOrigin, hostCustomer } from "./custom-domains";
 import { ensureWorktree } from "./git";
 import type { TokenUser } from "./oauth";
-import { readSkillFile } from "./skill";
+import { readSkillFile, skillFiles } from "./skill";
+import { packageTools } from "./mcp-plugins";
+import { manifestSchema } from "./plugin-package";
+import { pluginCatalog } from "./plugin-catalog";
+import { installedPlugins } from "./plugins";
+import { adminEmail } from "./auth";
 
 /*
  * The kerncms MCP server (Streamable HTTP, stateless, JSON responses). Read-only: it
@@ -20,7 +25,7 @@ import { readSkillFile } from "./skill";
 
 export const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS = `kerncms is a Git-based visual CMS for Astro websites. Before building or changing an Astro site that customers will edit in kerncms, call kerncms_guide and follow it. Use validate_config on every kern.config.yaml you write. Use list_sites, get_site_config and read_content to look at existing sites. Labels shown to customers are German.`;
+const INSTRUCTIONS = `kerncms is a Git-based visual CMS for Astro websites. Before building or changing an Astro site that customers will edit in kerncms, call kerncms_guide and follow it. Use validate_config on every kern.config.yaml you write. Use list_sites, get_site_config and read_content to look at existing sites. For plugins call kerncms_guide with part plugins, then validate_plugin_manifest. Build with build_plugin_zip or verify an existing archive with validate_plugin_zip. These tools do not publish or install. Custom backend code requires a reviewed CMS adapter. Use list_plugins to check available versions and site installations when authorized. Labels shown to customers are German.`;
 
 type Json = Record<string, unknown>;
 type Tool = {
@@ -85,23 +90,66 @@ function summary(config: Awaited<ReturnType<typeof loadConfig>>) {
 
 const siteArg = { site: { type: "string", description: "Website-ID oder Name aus list_sites" } };
 
+const guides = {
+  workflow: "SKILL.md", contract: "references/contract.md", patterns: "references/patterns.md",
+  plugins: "references/plugins.md", globals: "references/website-informationen.md",
+};
+const resources = [
+  ...skillFiles.map(name => ({ name, uri: "kerncms://guide/" + name, mimeType: "text/markdown" })),
+  { name: "Plugin manifest schema", uri: "kerncms://plugins/manifest.schema.json", mimeType: "application/schema+json" },
+];
+
 const TOOLS: Tool[] = [
+  ...packageTools.map(({execute, ...tool}) => ({
+    ...tool,
+    async run(_user: TokenUser, args: Json) {
+      try { return json(await execute(args)); }
+      catch (error) { throw new ToolError(error instanceof Error ? error.message : "Ungültiges Plugin-Paket."); }
+    },
+  })),
+  {
+    name: "list_plugins",
+    title: "Plugin-Store und Installationen",
+    description: "List available plugins and permissions. Optionally supply site to see installed versions. Requires plugin access and site access.",
+    inputSchema: { type: "object", properties: siteArg, additionalProperties: false },
+    async run(user, args) {
+      const [account] = await db.select({ access: users.pluginAccess, bootstrap: users.bootstrapAdmin })
+        .from(users).where(eq(users.id, user.id)).limit(1);
+      const root = adminEmail();
+      if (!account || !(account.access || (user.isAdmin && (root ? user.email.toLowerCase() === root : account.bootstrap))))
+        throw new ToolError("Kein Plugin-Zugriff.");
+      let installed: Map<string, string> | undefined;
+      if (args.site !== undefined) {
+        const ref = str(args,"site");
+        const list = await sitesOf(user);
+        const hit = list.find(r => r.site.id === ref) ?? list.find(r => r.site.name.toLowerCase() === ref.toLowerCase());
+        if (!hit) throw new ToolError("Website nicht gefunden.");
+        installed = new Map(installedPlugins(hit.site.id).map(p => [p.id, p.version]));
+      }
+      return json(pluginCatalog().map(p => ({
+        id: p.id, name: p.name, description: p.description, version: p.version,
+        permissions: p.permissions, scopes: p.scopes, blocks: p.blocks.map(b=>b.type),
+        variables: p.variables.flatMap(g=>g.fields.map(f=>g.key+"."+f.name)),
+        ...(installed && { installedVersion: installed.get(p.id) ?? null }),
+      })));
+    },
+  },
   {
     name: "kerncms_guide",
     title: "kerncms-Anleitung",
     description:
-      "How to build or adapt an Astro site so it is editable in kerncms: workflow and rules (part 'workflow'), the authoritative contract for kern.config.yaml, content files and editor markers ('contract'), and working code ('patterns'). Read it before writing code for a kerncms site.",
+      "How to build or adapt an Astro site so it is editable in kerncms: workflow and rules (part 'workflow'), the authoritative contract for kern.config.yaml, content files and editor markers ('contract'), working code ('patterns'), website information ('globals') and plugin manifests, ZIP packaging and APIs ('plugins'). Read it before writing code for a kerncms site.",
     inputSchema: {
       type: "object",
-      properties: { part: { type: "string", enum: ["all", "workflow", "contract", "patterns"], description: "Default: all" } },
+      properties: { part: { type: "string", enum: ["all", ...Object.keys(guides)], description: "Default: all" } },
     },
     async run(_user, args) {
       const part = typeof args.part === "string" ? args.part : "all";
-      const files = { workflow: "SKILL.md", contract: "references/contract.md", patterns: "references/patterns.md" } as const;
+      const files = guides;
       const parts = part === "all" ? (Object.keys(files) as (keyof typeof files)[]) : [part as keyof typeof files];
       const out: string[] = [];
       for (const key of parts) {
-        const data = files[key] ? await readSkillFile(files[key]) : null;
+        const data = Object.hasOwn(files, key) ? await readSkillFile(files[key]) : null;
         if (!data) throw new ToolError(`Unbekannter Teil „${key}“.`);
         out.push(`<!-- ${files[key]} -->\n${data.toString("utf8")}`);
       }
@@ -225,11 +273,11 @@ export async function handleRpc(user: TokenUser, message: RpcRequest): Promise<R
       const requested = typeof message.params?.protocolVersion === "string" ? message.params.protocolVersion : "";
       return ok(message.id, {
         protocolVersion: PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { resources: { listChanged: false }, tools: { listChanged: false } },
         serverInfo: {
           name: "kerncms",
           title: "kerncms",
-          version: "1.0.0",
+          version: "1.1.0",
           // Shown by MCP clients such as Claude next to the connector.
           ...(appOrigin() ? { icons: [{ src: `${appOrigin()}/kern-icon-512.png`, mimeType: "image/png", sizes: ["512x512"] }] } : {}),
         },
@@ -255,7 +303,16 @@ export async function handleRpc(user: TokenUser, message: RpcRequest): Promise<R
       }
     }
     case "resources/list":
-      return ok(message.id, { resources: [] });
+      return ok(message.id, { resources });
+    case "resources/templates/list":
+      return ok(message.id, { resourceTemplates: [] });
+    case "resources/read": {
+      const resource = resources.find(item => item.uri === message.params?.uri);
+      if (!resource) return fail(message.id, -32002, "Resource not found");
+      const { uri, mimeType, name } = resource;
+      const text = mimeType === "text/markdown" ? (await readSkillFile(name))?.toString("utf8") : json(manifestSchema);
+      return ok(message.id, { contents: [{ uri, mimeType, text }] });
+    }
     case "prompts/list":
       return ok(message.id, { prompts: [] });
     default:

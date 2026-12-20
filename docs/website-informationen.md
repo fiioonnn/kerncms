@@ -1,4 +1,4 @@
-# kernCMS · Website-Informationen für Astro
+# kerncms · Website-Informationen für Astro
 
 ## Auftrag für den Website-Agenten
 

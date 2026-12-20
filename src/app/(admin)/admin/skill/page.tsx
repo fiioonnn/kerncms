@@ -50,7 +50,7 @@ export default async function SkillPage() {
   return (
     <PageContainer className="max-w-4xl">
       <PageHeader
-        title="KI-Skill für Astro-Websites"
+        title="KI-Skill für Astro-Websites und Plugins"
         description="Damit KI-Assistenten Astro-Seiten von Anfang an so bauen, dass sie vollständig in kerncms bearbeitbar sind."
       />
 
@@ -97,6 +97,7 @@ export default async function SkillPage() {
               <span className="font-mono text-sm">kern.config.yaml</span>-Entwürfe und kann deine Websites, Konfigurationen und Inhalte lesen. Es
               ändert und veröffentlicht nichts.
             </li>
+            <li>Der Connector kann Plugin-Manifeste prüfen und ZIP-Pakete erstellen und validieren. Mit Plugin-Zugriff kann er auch den Store und installierte Versionen einsehen. Die Veröffentlichung erfolgt separat im Admin-Panel.</li>
             <li>Verbundene Apps lassen sich im Profil unter „Verbundene Apps“ wieder trennen.</li>
           </ul>
           {!publicHttps && (
@@ -123,6 +124,8 @@ export default async function SkillPage() {
             {[
               { file: "SKILL.md", label: "Anleitung" },
               { file: "references/contract.md", label: "Vertrag" },
+              { file: "references/plugins.md", label: "Plugins" },
+              { file: "references/website-informationen.md", label: "Website-Informationen" },
               { file: "references/patterns.md", label: "Code-Muster" },
             ].map(({ file, label }) => (
               <a key={file} href={`/kern-skill/${file}`} target="_blank" rel="noreferrer" className={buttonStyles({ variant: "ghost", size: "sm" })}>
