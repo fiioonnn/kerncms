@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { ArrowLeft, ArrowUp, FileText, Globe, LayoutPanelTop, Loader2, MessagesSquare, Plus, SquarePen, Sparkles, Square, X } from "lucide-react";
-import { AssistantTurn, AttachmentChip, attachmentIcons, ChatList, type AssistantChat } from "@/components/assistant/assistant-chat";
+import { ChatImages, AssistantTurn, AttachmentChip, attachmentIcons, ChatList, type AssistantChat } from "@/components/assistant/assistant-chat";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/overlay";
@@ -118,7 +118,7 @@ function ChatBody({ chat, context, onClose }: { chat: AssistantChat; context: As
   }, [draft]);
 
   const submit = (text = draft) => {
-    if (!text.trim() || chat.busy) return;
+    if ((!text.trim() && !chat.images.length) || chat.loading || chat.busy) return;
     setDraft("");
     void chat.send(text);
     requestAnimationFrame(() => {
@@ -220,6 +220,7 @@ function ChatBody({ chat, context, onClose }: { chat: AssistantChat; context: As
               chat.turns.map((turn, i) =>
                 turn.role === "user" ? (
                   <div key={i} className="ml-8 flex flex-col items-end gap-1.5 self-end">
+                    <ChatImages images={turn.previews} />
                     {turn.attachments && turn.attachments.length > 0 && (
                       <div className="flex flex-wrap justify-end gap-1.5">
                         {turn.attachments.map((a) => (
@@ -254,7 +255,8 @@ function ChatBody({ chat, context, onClose }: { chat: AssistantChat; context: As
                   ))}
                 </div>
               )}
-              <textarea
+              <ChatImages images={chat.images} remove={chat.removeImage} />
+              <textarea onPaste={chat.pasteImages}
                 ref={input}
                 rows={1}
                 value={draft}
@@ -278,7 +280,7 @@ function ChatBody({ chat, context, onClose }: { chat: AssistantChat; context: As
                   </Tooltip>
                 ) : (
                   <Tooltip label="Senden">
-                    <Button type="submit" size="icon" aria-label="Senden" className="size-9 rounded-lg" disabled={!draft.trim() || chat.loading}>
+                    <Button type="submit" size="icon" aria-label="Senden" className="size-9 rounded-lg" disabled={(!draft.trim() && !chat.images.length) || chat.loading}>
                       <ArrowUp />
                     </Button>
                   </Tooltip>

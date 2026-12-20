@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { EditorAccordion } from "@/components/kern/editor-accordion";
 import { useEffect, useId, useState, useTransition } from "react";
 import { Menu, MenuTrigger, MenuContent, MenuItem } from "@/components/ui/menu";
+import { SearchSelect } from "@/components/ui/search-select";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/field";
 import { Check, ChevronDown, Search } from "lucide-react";
@@ -28,6 +29,10 @@ const tabStyle = "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm
 const isSideField = (field: FieldDef) => field.type === "image" || field.type === "boolean";
 const isShort = (field: FieldDef) => ["text", "number", "email", "date", "select"].includes(field.type);
 const isPostal = (field: FieldDef) => /\b(plz|postleitzahl|zip|postalcode)\b/i.test(field.label + " " + field.name);
+
+function fieldKeywords(field: FieldDef): string {
+  return [field.name, field.label, field.description, ...(field.fields?.map(fieldKeywords) ?? [])].join(" ");
+}
 
 function fieldRows(fields: FieldDef[]) {
   const rows: FieldDef[][] = [];
@@ -186,8 +191,22 @@ export function GlobalsEditor({ globals, initialKey, sidebar }: { globals: Globa
   if (sidebar) return (
     <>
       <div className="p-4">
-        <Select aria-label="Bereich auswählen" value={key} onValueChange={sidebar.select}
-          items={results.map(({ global }) => ({ value: global.key, label: global.label + (isDirty(global.key) ? " •" : "") }))} />
+        <div className="grid grid-cols-2 items-center gap-2">
+          <Select className="min-w-0" aria-label="Bereich auswählen" value={key} onValueChange={sidebar.select}
+            items={results.map(({ global }) => ({ value: global.key, label: global.label + (isDirty(global.key) ? " •" : "") }))} />
+          <SearchSelect
+            label="Suchen"
+            items={results.flatMap(area => sections(area).flatMap(item =>
+              visibleFields(item).map(field => ({
+                label: field.label,
+                hint: area.global.label,
+                value: item.global.key + "#" + field.name,
+                keywords: [item.global.label, fieldKeywords(field), JSON.stringify(drafts[item.global.key][field.name])].join(" "),
+              }))
+            ))}
+            onSelect={item => sidebar.select(item.value)}
+          />
+        </div>
         <p className="mt-2 text-sm text-muted">Änderungen gelten auf der gesamten Website.</p>
       </div>
       <div key={key} className="min-h-0 flex-1 overflow-y-auto">

@@ -384,7 +384,7 @@
       event.stopImmediatePropagation();
       return;
     }
-    if (control && event.detail > 0 && lastControl === control) {
+    if (control && event.detail > 0 && (control.matches("a[href]") || lastControl === control)) {
       send("controlHint", { touch: Date.now() - lastTouch < 2000 });
       lastControl = null;
     } else {

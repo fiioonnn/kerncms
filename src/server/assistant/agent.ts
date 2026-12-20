@@ -5,7 +5,7 @@ import type { AiProvider } from "@/db/schema";
 import { readSkillFile } from "../skill";
 import { runTool, toolLabel, toolsFor, type ToolContext } from "./tools";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; images?: string[] };
 
 export type AgentEvent =
   | { type: "text"; text: string }
@@ -84,7 +84,13 @@ async function runAnthropic(run: AgentRun) {
     { type: "text", text: await systemPrompt(run.mode), cache_control: { type: "ephemeral" } },
     { type: "text", text: run.context },
   ];
-  const messages: Anthropic.Beta.BetaMessageParam[] = run.history.map((m) => ({ role: m.role, content: m.content }));
+  const messages: Anthropic.Beta.BetaMessageParam[] = run.history.map(m => ({
+    role: m.role,
+    content: m.images?.length ? [
+      ...m.images.map(data => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } } as const)),
+      { type: "text", text: m.content },
+    ] : m.content,
+  }));
   const fallback = FALLBACK_MODELS.test(run.model);
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -142,7 +148,13 @@ async function runOpenAI(run: AgentRun) {
     strict: false,
   }));
   const instructions = `${await systemPrompt(run.mode)}\n\n${run.context}`;
-  const input: OpenAI.Responses.ResponseInputItem[] = run.history.map((m) => ({ role: m.role, content: m.content }));
+  const input: OpenAI.Responses.ResponseInputItem[] = run.history.map(m => ({
+    role: m.role,
+    content: m.images?.length ? [
+      ...m.images.map(data => ({ type: "input_image", image_url: "data:image/jpeg;base64," + data, detail: "auto" } as const)),
+      { type: "input_text", text: m.content },
+    ] : m.content,
+  }));
 
   for (let step = 0; step < MAX_STEPS; step++) {
     const stream = await client.responses.create({ model: run.model, instructions, input, tools, stream: true }, { signal: run.signal });

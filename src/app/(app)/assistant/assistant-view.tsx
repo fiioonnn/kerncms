@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUp, ChartLine, Inbox, Loader2, MessagesSquare, Search, Sparkles, Square, SquarePen, Wand2, type LucideIcon } from "lucide-react";
-import { AssistantTurn, ChatList, useAssistantChat } from "@/components/assistant/assistant-chat";
+import { ChatImages, AssistantTurn, ChatList, useAssistantChat } from "@/components/assistant/assistant-chat";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/overlay";
 import { textOf } from "@/lib/assistant";
@@ -54,7 +54,7 @@ export function AssistantView({ siteName }: { siteName: string }) {
   }, [draft]);
 
   const submit = (text = draft) => {
-    if (!text.trim() || chat.busy) return;
+    if ((!text.trim() && !chat.images.length) || chat.loading || chat.busy) return;
     setDraft("");
     void chat.send(text);
     requestAnimationFrame(() => {
@@ -139,6 +139,7 @@ export function AssistantView({ siteName }: { siteName: string }) {
               chat.turns.map((turn, i) =>
                 turn.role === "user" ? (
                   <div key={i} className="ml-10 self-end rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
+                    <ChatImages images={turn.previews} />
                     {turn.content}
                   </div>
                 ) : (
@@ -156,8 +157,9 @@ export function AssistantView({ siteName }: { siteName: string }) {
             submit();
           }}
         >
+          <ChatImages images={chat.images} remove={chat.removeImage} />
           <div className="mx-auto flex w-full max-w-3xl items-end gap-2 rounded-2xl border border-border-strong bg-surface p-2 shadow-sm transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15">
-            <textarea
+            <textarea onPaste={chat.pasteImages}
               ref={input}
               rows={1}
               value={draft}
@@ -180,7 +182,7 @@ export function AssistantView({ siteName }: { siteName: string }) {
               </Tooltip>
             ) : (
               <Tooltip label="Senden">
-                <Button type="submit" size="icon" aria-label="Senden" className="size-10 rounded-xl" disabled={!draft.trim() || chat.loading}>
+                <Button type="submit" size="icon" aria-label="Senden" className="size-10 rounded-xl" disabled={(!draft.trim() && !chat.images.length) || chat.loading}>
                   <ArrowUp />
                 </Button>
               </Tooltip>

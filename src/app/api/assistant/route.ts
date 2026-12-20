@@ -1,3 +1,5 @@
+import { prepareChatImages } from "@/server/assistant/images";
+import { MAX_CHAT_BYTES } from "@/lib/assistant";
 import { revalidatePath } from "next/cache";
 import { applyEvent, chatTitle, emptyAssistantTurn, isAttachment, settleTurn, type Attachment, type ServerEvent, type Turn, type UserTurn } from "@/lib/assistant";
 import { agentErrorMessage, runAgent } from "@/server/assistant/agent";
@@ -25,7 +27,18 @@ export async function POST(request: Request) {
   const assistant = await assistantFor(ws);
   if (!assistant) return Response.json({ error: "Der KI-Assistent ist für dich nicht freigeschaltet." }, { status: 403 });
 
-  const body = await request.json().catch(() => null);
+  if (Number(request.headers.get("content-length")) > MAX_CHAT_BYTES + 512 * 1024) {
+    return Response.json({ error: "Anhänge zu groß." }, { status: 413 });
+  }
+  const multipart = request.headers.get("content-type")?.startsWith("multipart/form-data");
+  if (multipart && !expected) return Response.json({ error: "Website fehlt." }, { status: 403 });
+  const form = multipart ? await request.formData().catch(() => null) : null;
+  let body;
+  try {
+    body = multipart ? JSON.parse(String(form?.get("payload"))) : await request.json();
+  } catch {
+    return Response.json({ error: "Ungültige Nachricht." }, { status: 400 });
+  }
   const message = typeof body?.message === "string" ? body.message.trim().slice(0, 20_000) : "";
   if (!message) return Response.json({ error: "Keine Nachricht." }, { status: 400 });
   const attachments: Attachment[] = Array.isArray(body?.attachments) ? body.attachments.filter(isAttachment).slice(0, 12) : [];
@@ -38,6 +51,11 @@ export async function POST(request: Request) {
   if (running.has(ws.site.id)) return Response.json({ error: "Der Assistent arbeitet auf dieser Website gerade schon." }, { status: 409 });
   running.add(ws.site.id);
 
+  const pictures = await prepareChatImages(form?.getAll("images") ?? []).catch(() => null);
+  if (!pictures) {
+    running.delete(ws.site.id);
+    return Response.json({ error: "Bitte bis zu vier gültige Bilder mit insgesamt maximal 10 MB und je 25 Megapixeln einfügen." }, { status: 400 });
+  }
   let earlier: Turn[];
   let resolved: string;
   try {
@@ -49,10 +67,12 @@ export async function POST(request: Request) {
     throw error;
   }
   const { id: chatId, title } = chat;
-  const userTurn: UserTurn = { role: "user", content: message, ...(attachments.length ? { attachments } : {}) };
+  const userTurn: UserTurn = { role: "user", content: message, ...(pictures.previews.length ? { previews: pictures.previews } : {}), ...(attachments.length ? { attachments } : {}) };
   const history = historyFrom([...earlier, userTurn]);
   // The new message carries the attachments' current content; earlier ones only a note.
   if (resolved) history[history.length - 1] = { role: "user", content: `${history.at(-1)!.content}\n\n${resolved}` };
+
+  if (pictures.images.length) history[history.length - 1].images = pictures.images;
 
   const context = [
     `Website: ${ws.site.name} (Live-Branch ${ws.site.branch}${ws.site.liveUrl ? `, ${ws.site.liveUrl}` : ""}).`,

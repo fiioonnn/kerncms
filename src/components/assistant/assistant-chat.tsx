@@ -1,6 +1,8 @@
 "use client";
 
-import { Fragment, useRef, useState } from "react";
+import Image from "next/image";
+import { MAX_CHAT_IMAGES, MAX_CHAT_BYTES } from "@/lib/assistant";
+import { Fragment, useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { Check, CircleAlert, FileCode2, FileText, Globe, LayoutPanelTop, Loader2, Trash2, Type, X, type LucideIcon } from "lucide-react";
 import { useKern } from "@/components/kern/kern-provider";
 import { Button } from "@/components/ui/button";
@@ -66,22 +68,52 @@ export function useAssistantChat({
     setAttachments((all) => (all.some((a) => attachmentKey(a) === attachmentKey(attachment)) ? all : [...all, attachment]));
   const detach = (key: string) => setAttachments((all) => all.filter((a) => attachmentKey(a) !== key));
 
+  const [images, setImages] = useState<File[]>([]);
+  function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = Array.from(event.clipboardData.files).filter(file => file.type.startsWith("image/"));
+    if (!pasted.length) return;
+    event.preventDefault();
+    if (pasted.some(file => !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type))) {
+      toast.error("Bitte PNG, JPEG, WebP oder GIF einfügen.");
+      return;
+    }
+    const next = [...images, ...pasted];
+    if (next.length > MAX_CHAT_IMAGES || next.reduce((sum, file) => sum + file.size, 0) > MAX_CHAT_BYTES) {
+      toast.error("Maximal vier Bilder mit insgesamt 10 MB pro Nachricht.");
+      return;
+    }
+    setImages(next);
+  }
+  const removeImage = (index: number) => setImages(all => all.filter((_, i) => i !== index));
+  const previewUrls = useRef<string[]>([]);
+  useEffect(() => {
+    const urls = previewUrls.current;
+    return () => urls.splice(0).forEach(url => URL.revokeObjectURL(url));
+  }, []);
+
   const send = async (text: string) => {
-    const content = text.trim();
+    const content = text.trim() || (images.length ? "Bitte analysieren Sie die angehängten Bilder." : "");
     if (!content || busy) return;
+    const previews = images.map(file => URL.createObjectURL(file));
+    previewUrls.current.push(...previews);
+    setImages([]);
     const sent = attachments;
     setAttachments([]);
-    setTurns((all) => [...all, { role: "user", content, ...(sent.length ? { attachments: sent } : {}) }, emptyAssistantTurn()]);
+    setTurns((all) => [...all, { role: "user", content, previews, ...(sent.length ? { attachments: sent } : {}) }, emptyAssistantTurn()]);
     setBusy(true);
     const controller = new AbortController();
     abort.current = controller;
     let files: string[] = [];
     try {
       await beforeSend?.();
+      const payload = JSON.stringify({ chatId, message: content, attachments: sent, page, mode });
+      const form = new FormData();
+      form.set("payload", payload);
+      for (const image of images) form.append("images", image);
       const response = await fetch("/api/assistant", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-kern-site": site.id },
-        body: JSON.stringify({ chatId, message: content, attachments: sent, page, mode }),
+        headers: { ...(!images.length && { "Content-Type": "application/json" }), "x-kern-site": site.id },
+        body: images.length ? form : payload,
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -124,6 +156,8 @@ export function useAssistantChat({
 
   const newChat = () => {
     if (busy) return;
+    previewUrls.current.splice(0).forEach(url => URL.revokeObjectURL(url));
+    setImages([]);
     setChatId(null);
     setTitle(null);
     setTurns([]);
@@ -139,6 +173,8 @@ export function useAssistantChat({
       void refreshChats();
       return;
     }
+    previewUrls.current.splice(0).forEach(url => URL.revokeObjectURL(url));
+    setImages([]);
     setChatId(result.data.id);
     setTitle(result.data.title);
     setTurns(result.data.turns);
@@ -153,7 +189,7 @@ export function useAssistantChat({
     void refreshChats();
   };
 
-  return { chatId, title, turns, busy, loading, attachments, chats, send, stop, newChat, openChat, removeChat, refreshChats, attach, detach };
+  return { images, pasteImages, removeImage, chatId, title, turns, busy, loading, attachments, chats, send, stop, newChat, openChat, removeChat, refreshChats, attach, detach };
 }
 
 export type AssistantChat = ReturnType<typeof useAssistantChat>;
@@ -282,6 +318,29 @@ export function AssistantTurn({ turn }: { turn: Extract<Turn, { role: "assistant
       )}
     </div>
   );
+}
+
+function ImagePreview({ image }: { image: File | string }) {
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (typeof image === "string" || !ref.current) return;
+    const url = URL.createObjectURL(image);
+    ref.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [image]);
+  return <Image ref={ref} unoptimized src={typeof image === "string" ? image : "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="}
+    width={80} height={80} className="size-16 rounded-lg border border-border bg-surface object-contain" alt="Eingefügtes Bild" />;
+}
+
+export function ChatImages({ images, remove }: { images?: (File | string)[]; remove?: (index: number) => void }) {
+  if (!images?.length) return null;
+  return <div className="mx-auto flex w-full max-w-3xl flex-wrap gap-2 py-2">
+    {images.map((image, i) => <div key={i} className="relative">
+      <ImagePreview image={image} />
+      {remove && <button type="button" className="absolute -top-1 -right-1 rounded-full border border-border bg-surface p-1 shadow-sm hover:text-danger"
+        aria-label={`Bild ${i+1} entfernen`} onClick={() => remove(i)}><X className="size-3.5" /></button>}
+    </div>)}
+  </div>;
 }
 
 export const attachmentIcons: Record<Attachment["kind"], LucideIcon> = { page: FileText, block: LayoutPanelTop, field: Type, global: Globe };

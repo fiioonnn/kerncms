@@ -10,7 +10,10 @@ export type Attachment =
 export type Step = { id: string; label: string; status: "running" | "ok" | "error"; detail?: string };
 export type Part = { kind: "text"; text: string } | { kind: "step"; step: Step };
 
-export type UserTurn = { role: "user"; content: string; attachments?: Attachment[] };
+export const MAX_CHAT_IMAGES = 4;
+export const MAX_CHAT_BYTES = 10 * 1024 * 1024;
+
+export type UserTurn = { previews?: string[]; role: "user"; content: string; attachments?: Attachment[] };
 export type AssistantTurn = { role: "assistant"; parts: Part[]; files: string[]; error: string | null; running: boolean };
 export type Turn = UserTurn | AssistantTurn;
 
