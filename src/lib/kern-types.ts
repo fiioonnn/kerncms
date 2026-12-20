@@ -65,7 +65,7 @@ export type CollectionDef = {
  */
 export type BlockEntries = { order: string[]; hidden: string[] };
 
-export type GlobalDef = { pluginName?: string; key: string; label: string; description: string; icon: string; path: string; fields: FieldDef[] };
+export type GlobalDef = { robotsSitemap?: boolean; pluginName?: string; key: string; label: string; description: string; icon: string; path: string; fields: FieldDef[] };
 
 export type FormDef = { key: string; label: string; fields: FieldDef[] };
 

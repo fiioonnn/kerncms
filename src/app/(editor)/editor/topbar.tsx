@@ -31,6 +31,7 @@ function useIsMac() {
 export type SaveState = "saved" | "dirty" | "saving";
 
 export function EditorTopbar({
+  hintsEnabled, onHintsChange,
   title,
   device,
   saveState,
@@ -49,6 +50,8 @@ export function EditorTopbar({
   onLeave,
   assistant,
 }: {
+  hintsEnabled: boolean;
+  onHintsChange: (enabled: boolean) => void;
   title: string;
   device: string;
   saveState: SaveState;
@@ -233,6 +236,9 @@ export function EditorTopbar({
       </div>
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent size="sm" title="Editor-Einstellungen">
+          <Switch label="Hinweis zu Links und Buttons"
+            description="Erklärt beim Anklicken, wie Sie Links und Buttons in der Vorschau öffnen."
+            checked={hintsEnabled} onCheckedChange={onHintsChange} />
           <Switch label="Mehrere Abschnitte offen lassen"
             description="Beim Aufklappen bleiben andere Felder geöffnet. Das erleichtert das Kopieren zwischen Feldern."
             checked={preference.multiple} onCheckedChange={preference.change} />

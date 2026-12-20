@@ -8,8 +8,10 @@ const nextConfig: NextConfig = {
     "/kern-skill/[...path]": ["./skills/kerncms-astro/**/*", "./docs/kern-contract.md", "./docs/plugins.md", "./docs/website-informationen.md"],
     "/mcp": ["./skills/kerncms-astro/**/*", "./docs/kern-contract.md", "./docs/plugins.md", "./docs/website-informationen.md"],
   },
-  // The overlay is loaded by every site's preview under a fixed name: always revalidate (cheap via ETag),
-  // so a fix reaches open editors on the next reload instead of after the CDN/browser cache expires.
+  // Legacy templates append /kern-overlay.js to the preview base URL.
+  async rewrites() {
+    return [{ source: "/api/public/preview-overlay/:revision/kern-overlay.js", destination: "/kern-overlay.js" }];
+  },
   async headers() {
     return [{ source: "/kern-overlay.js", headers: [{ key: "Cache-Control", value: "no-cache" }] }];
   },

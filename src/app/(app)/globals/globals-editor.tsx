@@ -7,6 +7,7 @@ import { useEffect, useId, useState, useTransition } from "react";
 import { Menu, MenuTrigger, MenuContent, MenuItem } from "@/components/ui/menu";
 import { SearchSelect } from "@/components/ui/search-select";
 import { Select } from "@/components/ui/select";
+import { CopyField } from "@/components/ui/copy-field";
 import { Input } from "@/components/ui/field";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { FieldInput } from "@/components/kern/field-renderer";
@@ -108,6 +109,17 @@ export function GlobalsEditor({ globals, initialKey, sidebar }: { globals: Globa
     { id: "legal", title: "Rechtliche Angaben", owner: key, fields: legal },
   ].filter(block => block.fields.length > 0);
   function renderField(field: FieldDef, key: string) {
+    if (field.name === "sitemapUrl" && globals.some(g => g.global.key === key && g.global.robotsSitemap)) {
+      const url = /^[ \t]*sitemap[ \t]*:[ \t]*([^\s#]+)/im.exec(String(drafts[key].robotsTxt ?? ""))?.[1];
+      return (
+        <div key={field.name} data-global-field={key + "#" + field.name} data-match={term && matchesField(field) ? "true" : undefined}
+          className="grid min-w-0 gap-2 rounded-xl data-[match=true]:ring-2 data-[match=true]:ring-accent/60">
+          {!sidebar && <span className="text-[15px] font-medium">{field.label}</span>}
+          {url ? <CopyField label={field.label} value={url} /> :
+            <Input readOnly aria-label={field.label} value="" placeholder="Keine Sitemap in robots.txt angegeben" />}
+        </div>
+      );
+    }
     const keywords = (field.type === "textarea" || field.type === "text") && field.name === "keywords";
     const value = drafts[key][field.name];
     return (

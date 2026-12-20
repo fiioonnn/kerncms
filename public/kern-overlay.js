@@ -49,6 +49,7 @@
   /* ---------- Styles ---------- */
   const style = document.createElement("style");
   style.textContent = `
+    a[href], a[href] * { -webkit-user-select: none; user-select: none; }
     @media (any-pointer: coarse) {
       a[href], button, summary, [role="button"], [aria-expanded], [aria-controls] {
         -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
@@ -325,6 +326,10 @@
   }
 
   const controlSelector = 'a[href], button, summary, [role="button"], [aria-expanded], [aria-controls], label[for], input[type="checkbox"], [onclick]';
+  function controlOf(event) {
+    return event.composedPath().find(node => node instanceof Element && node.matches(controlSelector))
+      ?? closest(event.target?.parentElement, controlSelector);
+  }
   let lastControl = null;
   let touch = null;
   let consumed = null;
@@ -348,7 +353,7 @@
     consumed = null;
     lastTouch = event.pointerType === "touch" ? Date.now() : 0;
     if (!lastTouch || !event.isPrimary) return;
-    const control = closest(event.target, controlSelector);
+    const control = controlOf(event);
     if (!control) return;
     const timer = setTimeout(() => {
       cancelPress();
@@ -364,8 +369,14 @@
   for (const type of ["pointerup", "pointercancel", "scroll", "blur"]) {
     window.addEventListener(type, cancelPress, true);
   }
+  // Prevent native link selection on macOS, including Control-click.
+  window.addEventListener("mousedown", event => {
+    if ((event.button === 2 || (event.button === 0 && event.ctrlKey)) && controlOf(event)?.matches("a[href]")) {
+      event.preventDefault();
+    }
+  }, true);
   window.addEventListener("contextmenu", event => {
-    const control = closest(event.target, controlSelector);
+    const control = controlOf(event);
     if (!control) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -377,7 +388,7 @@
 
   window.addEventListener("click", event => {
     const target = event.target;
-    const control = closest(target, controlSelector);
+    const control = controlOf(event);
     if (consumed && event.detail > 0) {
       consumed = null;
       event.preventDefault();

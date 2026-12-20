@@ -326,8 +326,8 @@ export async function saveGlobal(key: string, values: EntryValues) {
     const global = findGlobal(ws.config, key);
     if (!global) throw new Error("Unbekannter Bereich.");
     return withSiteLock(ws.site.id, async () => {
-      const saved = await writeGlobal(ws.dir, ws.config, global, values);
-      await commit(ws.dir, `${global.label} geändert`, author(ws), [global.path, ...await variableFiles(ws, saved)]);
+      const { saved, files } = await writeGlobal(ws.dir, ws.config, global, values);
+      await commit(ws.dir, `${global.label} geändert`, author(ws), [...files, ...await variableFiles(ws, saved)]);
       refresh();
       return saved;
     });

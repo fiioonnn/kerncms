@@ -206,6 +206,17 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
   const [touchHint, setTouchHint] = useState(false);
   const [hintOpen, setHintOpen] = useState(false);
   const [hideHint, setHideHint] = useState(false);
+  const [hintsEnabled, setHintsEnabled] = useState(() => {
+    try { return localStorage.getItem(hintKey) !== "1"; } catch { return true; }
+  });
+  function changeHints(enabled: boolean) {
+    setHintsEnabled(enabled);
+    setHideHint(false);
+    try {
+      if (enabled) localStorage.removeItem(hintKey);
+      else localStorage.setItem(hintKey, "1");
+    } catch { /* Session only when storage is disabled. */ }
+  }
   const [assistantOpen, setAssistantOpen] = useState(false);
   const seo = useSeo(name, canSettings);
 
@@ -658,10 +669,7 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
       return;
     }
     if (msg.type === "controlHint") {
-      if (hideHint) return;
-      try {
-        if (localStorage.getItem(hintKey) === "1") return;
-      } catch { /* Browser storage is optional. */ }
+      if (!hintsEnabled) return;
       setTouchHint(msg.touch === true);
       setHintOpen(true);
       return;
@@ -859,6 +867,8 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
         onResume={resume}
       />
       <EditorTopbar
+        hintsEnabled={hintsEnabled}
+        onHintsChange={changeHints}
         title={data.title}
         device={device}
         saveState={saveState}
@@ -924,9 +934,7 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
 
 
       <Dialog open={hintOpen} onOpenChange={open => {
-        if (!open && hideHint) {
-          try { localStorage.setItem(hintKey, "1"); } catch { /* Keep the choice for this session. */ }
-        }
+        if (!open && hideHint) changeHints(false);
         setHintOpen(open);
       }}>
         <DialogContent

@@ -1,4 +1,5 @@
 import "server-only";
+import { addSitemapField } from "./sitemap";
 import { addCompanyFields } from "@/lib/company-fields";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -141,6 +142,7 @@ export function parseConfig(source: string): KernConfig {
   });
 
   addCompanyFields(globals);
+  addSitemapField(globals);
 
   const forms = section(raw.forms, "forms", (key, v): FormDef => ({
     key,

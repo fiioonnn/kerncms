@@ -4,6 +4,8 @@
 
 **Allgemein, Firmendaten und Navigation sind auf jeder Website Pflicht.** Die Pflicht betrifft die Struktur. Einzelne Werte dürfen leer bleiben. Verwende die vier Datenquellen in dieser Reihenfolge auf jeder Website. Behalte alle Felder, auch wenn Angaben fehlen. Ergänze projektspezifische Bereiche erst danach. Das CMS fasst „Firmendaten“ und „Kontaktdaten“ zu einem Tab zusammen. Der erste zusätzliche Bereich kann den vierten Tab belegen. Weitere Bereiche erscheinen unter „Mehr“.
 
+Unter **Allgemein** zeigt kerncms die erste Sitemap-URL der Hauptdomain schreibgeschützt zum Kopieren an. Die robots.txt selbst ist bearbeitbar. Bei einem Nginx-Alias auf `sitemaps/robots-main.txt` wird diese Datei verwendet, sonst `public/robots.txt`. Beide Felder stellt kerncms automatisch bereit. Keine zusätzlichen Felder dafür in site.json oder kern.config.yaml anlegen.
+
 1. **Allgemein** beginnt mit dem Logo als Bild-Upload. Verwende das Logo im Kopfbereich und den Website-Namen als Ersatz, falls das Bild fehlt.
 2. **Firmendaten** enthält die zentralen Stammdaten. Nutze sie auch für strukturierte Daten, soweit sie tatsächlich zutreffen.
    - **Kontaktdaten** steht als Unterabschnitt in derselben Karte unter den Firmendaten. Verwende dafür keine eigene Spalte und keinen eigenen Tab. Die separate Datenquelle `kontakt` erhält bestehende Variablen und versorgt alle Kontaktblöcke. Pflege die Anschrift ausschließlich in den Firmendaten. Setze sie bei der Ausgabe aus Straße, PLZ, Ort und gegebenenfalls Land zusammen. Bei einer Migration die bisherige Sichtbarkeit beibehalten, ohne einen Schalter anzuzeigen. Blende leere Links und zugehörige Symbole aus.

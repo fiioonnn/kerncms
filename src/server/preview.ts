@@ -1,5 +1,7 @@
 import "server-only";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -258,7 +260,11 @@ export function ensurePreview(site: Site, dir: string, config: KernConfig, cmsUr
         .replaceAll("{host}", host)
         .replace(/--host[ =]127\.0\.0\.1\b/, `--host ${host}`);
       pushLog(entry, `$ ${command}`);
-      const proc = run(command, dir, { KERN_PREVIEW: "1", KERN_CMS_URL: cmsUrl, BROWSER: "none" }, entry);
+      // The CDN can cache the unversioned script for hours after a deploy.
+      const overlay = await readFile(path.join(process.cwd(), "public", "kern-overlay.js"));
+      const revision = createHash("sha256").update(overlay).digest("hex").slice(0, 16);
+      const overlayBase = new URL("/api/public/preview-overlay/" + revision, cmsUrl).href;
+      const proc = run(command, dir, { KERN_PREVIEW: "1", KERN_CMS_URL: overlayBase, BROWSER: "none" }, entry);
       entry.proc = proc;
       proc.on("exit", (code) => {
         if (registry.get(site.id) !== entry) return;

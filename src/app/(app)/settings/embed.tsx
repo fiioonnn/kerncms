@@ -3,38 +3,14 @@
 import { SettingsActions } from "./settings-actions";
 
 import { useState, useTransition } from "react";
-import { CircleAlert, CircleCheck, Copy, FileCode2, Globe, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
-import { Tooltip } from "@/components/ui/overlay";
+import { CircleAlert, CircleCheck, FileCode2, Globe, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
+import { CopyField, fieldButton } from "@/components/ui/copy-field";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { TagInput } from "@/components/ui/tag-input";
 import { toast } from "@/components/ui/toast";
 import { rotatePublicKey, saveAllowedOrigins, writeConnectionFile } from "@/server/actions/forms";
 import { SettingsRow, SettingsSection } from "./settings-ui";
-
-const fieldButton = "size-8 gap-1.5 rounded-lg text-sm [&_svg]:size-4";
-
-function CopyField({ label, value, children }: { label: string; value: string; children?: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center rounded-xl border border-border bg-subtle/60 gap-1 pl-3 pr-1.5 focus-within:ring-2 focus-within:ring-accent/30">
-      <input aria-label={label} value={value} readOnly onFocus={event => event.target.select()}
-        className="h-11 min-w-0 flex-1 bg-transparent font-mono text-sm outline-none" />
-      {children}
-      <Tooltip label="Kopieren">
-        <Button aria-label={label + " kopieren"} variant="ghost" size="icon" className={fieldButton} onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            toast.success("In die Zwischenablage kopiert");
-          } catch {
-            toast.error("Kopieren fehlgeschlagen");
-          }
-        }}>
-          <Copy />
-        </Button>
-      </Tooltip>
-    </div>
-  );
-}
 
 /** How the website talks to kerncms: public key for forms/analytics and the domains allowed to use it. */
 export function EmbedSettings({

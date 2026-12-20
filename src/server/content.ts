@@ -1,4 +1,6 @@
 import "server-only";
+import { readSitemap, saveRobots, validRobots } from "./sitemap";
+import { isDeepStrictEqual } from "node:util";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -436,16 +438,40 @@ export async function uniqueName(dir: string, folderRel: string, base: string, e
 
 export async function readGlobal(dir: string, global: GlobalDef): Promise<EntryValues> {
   const file = safeJoin(dir, global.path);
-  if (!existsSync(file)) return {};
-  return readJson<EntryValues>(file);
+  const values = existsSync(file) ? await readJson<EntryValues>(file) : {};
+  if (global.robotsSitemap) values.robotsTxt = (await readSitemap(dir)).text;
+  return values;
 }
 
 export async function writeGlobal(dir: string, config: KernConfig, global: GlobalDef, values: EntryValues) {
   const errors = validateValues(global.fields, values);
   if (Object.keys(errors).length) throw new ValidationError(errors);
   const clean = sanitizeValues(global.fields, values, config.marks);
-  await writeJson(safeJoin(dir, global.path), clean);
-  return clean;
+  const file = safeJoin(dir, global.path);
+  if (!global.robotsSitemap) {
+    await writeJson(file, clean);
+    return { saved: clean, files: [global.path] };
+  }
+  const current = await readSitemap(dir);
+  const { robotsTxt = current.text, ...data } = clean;
+  if (!validRobots(robotsTxt)) throw new ValidationError({ robotsTxt: "Bitte nur Text bis 500 KiB eingeben." });
+  const previous = existsSync(file) ? await readJson<EntryValues>(file) : {};
+  // Neither the URL nor the virtual file belongs in the website JSON.
+  delete data.sitemapUrl;
+  for (const name of ["sitemapUrl", "robotsTxt"]) {
+    if (Object.hasOwn(previous, name)) data[name] = previous[name];
+  }
+  const files: string[] = [];
+  if (!isDeepStrictEqual(previous, data)) {
+    await writeJson(file, data);
+    files.push(global.path);
+  }
+  if (robotsTxt !== current.text) {
+    await saveRobots(dir, current, robotsTxt);
+    files.push(current.relative);
+  }
+  delete clean.sitemapUrl;
+  return { saved: { ...clean, robotsTxt }, files };
 }
 
 /* ---------- Redirects ---------- */
