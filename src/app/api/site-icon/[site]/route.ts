@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { memberships, sites } from "@/db/schema";
+import { hostCustomer } from "@/server/custom-domains";
 import { requireUser } from "@/server/auth";
 import { showBlob } from "@/server/git";
 
@@ -24,7 +25,8 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/site-icon/[
   const { site: siteId } = await ctx.params;
   const user = await requireUser();
   const [site] = await db.select().from(sites).where(eq(sites.id, siteId)).limit(1);
-  if (!site) return new Response(null, { status: 404 });
+  const customer = await hostCustomer();
+  if (!site || (customer && site.customerId !== customer.id)) return new Response(null, { status: 404 });
   if (!user.isAdmin) {
     const [member] = await db
       .select({ role: memberships.role })

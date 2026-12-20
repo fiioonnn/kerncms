@@ -8,7 +8,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "@/db";
-import { memberships, sites, type Role, type Site } from "@/db/schema";
+import { can, effective, type Permission } from "@/lib/permissions";
+import { memberships, siteRoles, sites, type Role, type Site } from "@/db/schema";
 import type { KernConfig } from "@/lib/kern-types";
 import { requireUser, type SessionUser } from "./auth";
 import { hostCustomer } from "./custom-domains";
@@ -41,16 +42,19 @@ export type SiteContext = {
   user: SessionUser;
   site: Site;
   role: Role;
-  sites: { id: string; name: string; liveUrl: string | null; role: Role }[];
+  permissions: Permission[];
+  customRoleId: string | null;
+  sites: { customName: string | null; id: string; name: string; liveUrl: string | null; role: Role }[];
 };
 
 /** The signed-in user and the site they are working on. Redirects to login or onboarding when missing. */
 export const getSiteContext = cache(async (): Promise<SiteContext> => {
   const user = await requireUser();
   let rows = await db
-    .select({ site: sites, role: memberships.role })
+    .select({ site: sites, role: memberships.role, customRoleId: memberships.customRoleId, extras: memberships.extras, custom: siteRoles })
     .from(memberships)
     .innerJoin(sites, eq(sites.id, memberships.siteId))
+    .leftJoin(siteRoles, and(eq(siteRoles.siteId, memberships.siteId), eq(siteRoles.id, memberships.customRoleId)))
     .where(eq(memberships.userId, user.id))
     .orderBy(asc(sites.name));
   // Platform admins can open every site, as owner.
@@ -60,7 +64,7 @@ export const getSiteContext = cache(async (): Promise<SiteContext> => {
       .from(sites)
       .where(rows.length ? notInArray(sites.id, rows.map((r) => r.site.id)) : undefined)
       .orderBy(asc(sites.name));
-    rows.push(...others.map((o) => ({ site: o.site, role: "owner" as Role })));
+    rows.push(...others.map((o) => ({ site: o.site, role: "owner" as Role, customRoleId: null, extras: [], custom: null })));
     rows.sort((a, b) => a.site.name.localeCompare(b.site.name, "de"));
   }
   // On a customer's own domain (cms.kundendomain.de) only that customer's sites exist.
@@ -73,21 +77,23 @@ export const getSiteContext = cache(async (): Promise<SiteContext> => {
     user,
     site: current.site,
     role: current.role,
-    sites: rows.map((row) => ({ id: row.site.id, name: row.site.name, liveUrl: row.site.liveUrl, role: row.role })),
+    permissions: effective(current, current.custom),
+    customRoleId: current.customRoleId,
+    sites: rows.map((row) => ({ id: row.site.id, name: row.site.name, liveUrl: row.site.liveUrl, role: row.role, customName: row.custom?.name ?? null })),
   };
 });
 
-export async function requireRole(min: Role) {
+export async function requirePermission(permission: Permission) {
   const ctx = await getSiteContext();
-  if (!hasRole(ctx.role, min)) throw new ForbiddenError();
+  if (!can(ctx, permission)) throw new ForbiddenError();
   return ctx;
 }
 
 export type Workspace = SiteContext & { dir: string; config: KernConfig };
 
 /** Site context plus the draft checkout and its parsed config. */
-export const getWorkspace = cache(async (min: Role = "viewer"): Promise<Workspace> => {
-  const ctx = await requireRole(min);
+export const getWorkspace = cache(async (permission?: Permission): Promise<Workspace> => {
+  const ctx = permission ? await requirePermission(permission) : await getSiteContext();
   const dir = await ensureWorktree(ctx.site);
   syncSoon(ctx.site);
   followLiveSoon(ctx.site.id, dir, ctx.site.branch, (files) => {

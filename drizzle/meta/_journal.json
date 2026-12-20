@@ -155,6 +155,55 @@
       "when": 1796586488714,
       "tag": "0021_aquisa_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797682057146,
+      "tag": "0022_collection_appearance",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797682823161,
+      "tag": "0023_site_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797715073089,
+      "tag": "0024_media_folder_appearance",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797718753114,
+      "tag": "0025_invite_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797718994601,
+      "tag": "0026_passkeys",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797719285087,
+      "tag": "0027_require_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797719285088,
+      "tag": "0028_plugin_access",
+      "breakpoints": true
     }
   ]
 }

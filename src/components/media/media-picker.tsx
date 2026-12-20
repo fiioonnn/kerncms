@@ -1,14 +1,17 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { useCallback, useId, useState } from "react";
-import { Check, ImagePlus, Pencil, Search, Upload, X } from "lucide-react";
+import { Check, Folder, Undo2, ImagePlus, Pencil, Search, Upload, X } from "lucide-react";
 import { formatBytes, UploadDialog } from "@/components/actions/common";
 import { useOptionalKern } from "@/components/kern/kern-provider";
-import { mediaItemByName, useMedia } from "@/components/kern/use-media";
+import { mediaItemByName, useMedia, useMediaFolders } from "@/components/kern/use-media";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { collectionColors } from "@/lib/collection-appearance";
+import { symbols } from "./folder-symbols";
 import { ImageEditor } from "./image-editor";
 import { MediaImage } from "./media-image";
 
@@ -31,10 +34,23 @@ export function MediaPickerDialog({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | undefined>(current);
   const { items } = useMedia();
+  const folders = useMediaFolders();
+  const [folder, setFolder] = useState("");
+  const permissions = useOptionalKern()?.permissions;
+  const canUpload = permissions?.includes("media.upload");
+  const uploadFolder = permissions?.includes("media.folders") ? folder : "";
   const prefix = useOptionalKern()?.mediaPrefix ?? "/media/";
   const q = query.trim().toLowerCase();
+  const parent = (path: string) => path.split("/").slice(0, -1).join("/");
+  const visibleFolders = (folders ?? []).filter(({ path }) =>
+    q ? path.toLowerCase().includes(q) : parent(path) === folder);
+  function openFolder(path: string) {
+    setFolder(path);
+    setQuery("");
+    setSelected(undefined);
+  }
   const files = (items ?? []).filter(
-    (f) => IMAGE.test(f.name) && (f.name.toLowerCase().includes(q) || f.alt.toLowerCase().includes(q) || f.tags.some((t) => t.toLowerCase().includes(q))),
+    (f) => IMAGE.test(f.name) && (!q ? f.folder === folder : f.name.toLowerCase().includes(q) || f.alt.toLowerCase().includes(q) || f.tags.some((t) => t.toLowerCase().includes(q))),
   );
 
   return (
@@ -43,17 +59,18 @@ export function MediaPickerDialog({
       onOpenChange={(next) => {
         onOpenChange(next);
         if (next) setSelected(current);
-        else setQuery("");
+        else openFolder("");
       }}
     >
       <DialogContent
         title="Bild wählen"
-        description="Aus der Mediathek wählen oder ein neues Bild hochladen."
+        description={canUpload ? "Aus der Mediathek wählen oder ein neues Bild hochladen." : "Aus der Mediathek wählen."}
         size="xl"
         footer={
           <>
-            <UploadDialog
+            {canUpload && <UploadDialog
               accept="image/*"
+              folder={uploadFolder}
               triggerClassName={buttonStyles({ variant: "ghost", className: "mr-auto" })}
               trigger={
                 <>
@@ -62,10 +79,11 @@ export function MediaPickerDialog({
                 </>
               }
               onUploaded={(names) => {
+                openFolder(uploadFolder);
                 const item = names[0];
                 if (item) setSelected(mediaItemByName(item)?.value ?? prefix + item);
               }}
-            />
+            />}
             <DialogClose className={buttonStyles({ variant: "secondary" })}>Abbrechen</DialogClose>
             <DialogClose className={buttonStyles()} disabled={!selected} onClick={() => selected && onSelect(selected)}>
               Auswählen
@@ -80,10 +98,32 @@ export function MediaPickerDialog({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Medien durchsuchen"
-            placeholder="Dateiname, Alt-Text oder Schlagwort…"
-            className="flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted"
+            placeholder="Ordner, Dateiname, Alt-Text oder Schlagwort…"
+            className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted"
           />
         </label>
+        {folder && !q && <p className="mb-3 truncate text-sm font-medium">{folder.split("/").join(" › ")}</p>}
+        {((folder && !q) || visibleFolders.length > 0) && (
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {folder && !q && (
+              <Button type="button" variant="secondary" className="justify-start" onClick={() => openFolder(parent(folder))}>
+                <Undo2 /> Zurück
+              </Button>
+            )}
+            {visibleFolders.map(({ path, icon, color }) => {
+              const Icon = symbols[icon as keyof typeof symbols] ?? Folder;
+              return (
+                <button key={path} type="button" title={path} onClick={() => openFolder(path)}
+                  className="flex min-w-0 items-center gap-2 rounded-xl border border-border p-2 text-sm font-medium transition-colors hover:bg-subtle focus-visible:outline-accent">
+                  <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", collectionColors[color as keyof typeof collectionColors] ?? collectionColors.Blau)}>
+                    <Icon className="size-4" strokeWidth={1.75} />
+                  </span>
+                  <span className="truncate">{q ? path : path.split("/").at(-1)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {items === null ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Array.from({ length: 8 }, (_, i) => (
@@ -91,7 +131,7 @@ export function MediaPickerDialog({
             ))}
           </div>
         ) : files.length === 0 ? (
-          <p className="py-16 text-center text-[15px] text-muted">{q ? "Keine Bilder gefunden" : "Noch keine Bilder hochgeladen"}</p>
+          !visibleFolders.length && <p className="py-16 text-center text-[15px] text-muted">{q ? "Keine Bilder gefunden" : folder ? "Keine Bilder in diesem Ordner" : "Noch keine Bilder hochgeladen"}</p>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {files.map((file) => {
@@ -112,7 +152,8 @@ export function MediaPickerDialog({
                   )}
                 >
                   <MediaImage value={file.value} alt={file.alt} focusX={file.focusX} focusY={file.focusY} className="aspect-[4/3] w-full" />
-                  <span className="flex flex-col px-3 py-2">
+                  <span className="flex w-full flex-col px-3 py-2">
+                    {q && file.folder && <span className="truncate text-xs text-muted">{file.folder}</span>}
                     <span className="truncate text-sm font-medium">{file.name}</span>
                     <span className="text-xs text-muted">
                       {file.width && file.height ? `${file.width} × ${file.height} · ` : ""}
@@ -176,7 +217,7 @@ export function ImageField({
         {label}
       </span>
       {value && missing !== value ? (
-        <div className="overflow-hidden rounded-xl border border-border-strong">
+        <div className="@container overflow-hidden rounded-xl border border-border-strong">
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
@@ -187,8 +228,8 @@ export function ImageField({
           </button>
           {/* In a narrow sidebar the buttons wrap below the file name instead of squeezing it. */}
           <div className="flex flex-wrap items-center justify-end gap-1 border-t border-border p-1.5 pl-3">
-            <span className="min-w-32 flex-1 truncate text-sm text-muted">{fileName}</span>
-            {item && kern && (
+            <span title={fileName} className="min-w-0 basis-full truncate px-1 pt-1 text-sm text-muted @lg:flex-1 @lg:p-0">{fileName}</span>
+            {item && kern?.permissions.includes("media.edit") && (
               <Button variant="ghost" size="sm" onClick={() => setEditorOpen(true)}>
                 <Pencil />
                 Bearbeiten
@@ -197,9 +238,11 @@ export function ImageField({
             <Button variant="ghost" size="sm" onClick={() => setPickerOpen(true)}>
               Ändern
             </Button>
-            <Button variant="ghost" size="sm" aria-label="Bild entfernen" onClick={() => setValue(undefined)}>
-              <X />
-            </Button>
+            <Tooltip label="Bild entfernen">
+              <Button variant="ghost" size="sm" aria-label="Bild entfernen" onClick={() => setValue(undefined)}>
+                <X />
+              </Button>
+            </Tooltip>
           </div>
         </div>
       ) : (

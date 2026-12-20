@@ -16,6 +16,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import type { CollectionDef, ContentStatus, EntrySummary } from "@/lib/kern-types";
 import { deleteEntry, duplicateEntry } from "@/server/actions/content";
+import { CollectionTrail } from "./collection-trail";
 import { entryTitle, formatFieldValue } from "./format";
 import { StatusBadge, statusLabels } from "./status-badge";
 
@@ -29,7 +30,7 @@ const statusFilter = [
 export function EntriesTable({ collection, entries }: { collection: CollectionDef; entries: EntryRow[] }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
-  const canEdit = useCan("editor");
+  const canCreate = useCan("entries.create");
 
   const fieldsByName = useMemo(() => new Map(collection.fields.map((f) => [f.name, f])), [collection.fields]);
   const columns = collection.listFields
@@ -50,46 +51,50 @@ export function EntriesTable({ collection, entries }: { collection: CollectionDe
   );
   const filtered = needle !== "" || status !== "all";
 
-  if (entries.length === 0) {
-    return (
-      <Card>
-        <EmptyState
-          icon={FileText}
-          title={`Noch keine ${collection.label}`}
-          description={`Lege den ersten ${collection.singular} an. Er wird als Datei in ${collection.path} gespeichert.`}
-          action={
-            canEdit && (
-              <Link href={`/collections/${collection.key}/new`} className={buttonStyles()}>
-                <Plus />
-                {collection.singular} anlegen
-              </Link>
-            )
-          }
+  const actions = entries.length > 0 && (
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="relative w-full @min-[34rem]:min-w-0 @min-[34rem]:flex-1">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-muted"
+          strokeWidth={1.75}
         />
-      </Card>
-    );
-  }
+        <Input
+          aria-label={`${collection.label} durchsuchen`}
+          placeholder={`${collection.label} durchsuchen …`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="pl-11"
+        />
+      </div>
+      <Select aria-label="Nach Status filtern" items={statusFilter} value={status} onValueChange={setStatus} className="min-w-0 flex-1 @min-[34rem]:w-44 @min-[34rem]:flex-none" />
+      {canCreate && (
+        <Link href={`/collections/${collection.key}/new`} className={buttonStyles()}>
+          <Plus /> Neu
+        </Link>
+      )}
+    </div>
+  );
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full max-w-sm">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-muted"
-            strokeWidth={1.75}
-          />
-          <Input
-            aria-label={`${collection.label} durchsuchen`}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="pl-11"
-          />
-        </div>
-        <Select aria-label="Nach Status filtern" items={statusFilter} value={status} onValueChange={setStatus} className="w-48" />
-      </div>
-
+    <>
+      <CollectionTrail collection={collection} action={actions} />
+      {collection.description && <p className="mb-4 text-[15px] text-muted">{collection.description}</p>}
       <Card>
-        {rows.length === 0 ? (
+        {entries.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title={`Noch keine ${collection.label}`}
+            description={canCreate ? "Erstelle den ersten Eintrag für diese Sammlung." : undefined}
+            action={
+              canCreate && (
+                <Link href={`/collections/${collection.key}/new`} className={buttonStyles()}>
+                  <Plus />
+                  {collection.singular} anlegen
+                </Link>
+              )
+            }
+          />
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={SearchX}
             title="Keine Treffer"
@@ -126,9 +131,9 @@ export function EntriesTable({ collection, entries }: { collection: CollectionDe
                 const title = entryTitle(collection, entry.values, entry.id);
                 const editHref = `/collections/${collection.key}/${encodeURIComponent(entry.id)}`;
                 return (
-                  <tr key={entry.id} className="transition-colors hover:bg-subtle/50">
+                  <tr key={entry.id} className="relative transition-colors hover:bg-subtle/50">
                     <Td>
-                      <Link href={editHref} className="text-base font-medium hover:text-accent">
+                      <Link href={editHref} className="text-base font-medium after:absolute after:inset-0 hover:text-accent">
                         {title}
                       </Link>
                     </Td>
@@ -141,7 +146,7 @@ export function EntriesTable({ collection, entries }: { collection: CollectionDe
                       <StatusBadge status={entry.status} />
                     </Td>
                     <Td className="whitespace-nowrap text-muted">{entry.updatedLabel}</Td>
-                    <Td>
+                    <Td className="[&_button]:relative">
                       <EntryRowActions collection={collection} entry={entry} title={title} editHref={editHref} />
                     </Td>
                   </tr>
@@ -151,7 +156,7 @@ export function EntriesTable({ collection, entries }: { collection: CollectionDe
           </Table>
         )}
       </Card>
-    </div>
+    </>
   );
 }
 
@@ -166,7 +171,9 @@ function EntryRowActions({
   title: string;
   editHref: string;
 }) {
-  const canEdit = useCan("editor");
+  const canEdit = useCan("entries.edit");
+  const canDelete = useCan("entries.delete");
+  const canCreate = useCan("entries.create");
   const router = useRouter();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -205,14 +212,16 @@ function EntryRowActions({
           <MenuItem icon={Pencil} render={<Link href={editHref} />}>
             {canEdit ? "Bearbeiten" : "Ansehen"}
           </MenuItem>
-          <MenuItem icon={History} render={<Link href={`/history?file=${encodeURIComponent(entry.file)}`} />}>
+          <MenuItem icon={History} render={<Link href={`/website?tab=history&file=${encodeURIComponent(entry.file)}`} />}>
             Verlauf
           </MenuItem>
-          {canEdit && (
-            <>
+          {canCreate && (
               <MenuItem icon={CopyPlus} onClick={duplicate}>
                 Duplizieren
               </MenuItem>
+          )}
+          {canDelete && (
+            <>
               <MenuSeparator />
               <MenuItem icon={Trash2} danger onClick={() => setConfirmOpen(true)}>
                 Löschen

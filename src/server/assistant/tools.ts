@@ -1,9 +1,13 @@
 import "server-only";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { mayUseTool } from "./tool-access";
+import { can, mayReadSiteFile } from "@/lib/permissions";
 import { CONFIG_FILE, loadConfig } from "../config";
 import { git, withSiteLock } from "../git";
+import { getSiteContext } from "../sites";
+import { assistantFor } from "./settings";
 import { getPreview } from "../preview";
 import { ACTION_TOOLS } from "./action-tools";
 import { DATA_TOOLS } from "./data-tools";
@@ -19,8 +23,6 @@ export type { ToolContext } from "./tool-kit";
 
 const MAX_READ = 400_000;
 
-const BLOCKED = /^(\.git|node_modules|\.kern-data)(\/|$)/;
-
 /** Repo-relative, normalised path; refuses anything outside the checkout or in .git / node_modules. */
 function relPath(ctx: ToolContext, input: string) {
   const cleaned = input.trim().replace(/^\.\/+/, "").replace(/^\/+/, "");
@@ -28,26 +30,24 @@ function relPath(ctx: ToolContext, input: string) {
   const full = path.resolve(ctx.dir, cleaned);
   if (!full.startsWith(ctx.dir + path.sep)) throw new ToolError(`Pfad außerhalb der Website: ${input}`);
   const rel = path.relative(ctx.dir, full).split(path.sep).join("/");
-  if (BLOCKED.test(rel)) throw new ToolError(`Auf ${rel} hat der Assistent keinen Zugriff.`);
+  if (!mayReadSiteFile(ctx, rel)) throw new ToolError(`Auf ${rel} hat der Assistent keinen Zugriff.`);
   return { rel, full };
 }
 
-/** Like relPath, and also refuses paths that leave the checkout through a symlink. */
+/** Never follow a symlink, including a dangling one when creating a file. */
 async function realPath(ctx: ToolContext, input: string) {
   const resolved = relPath(ctx, input);
-  const root = await realpath(ctx.dir);
-  // The nearest part of the path that exists decides where it really points.
-  let probe = resolved.full;
-  for (;;) {
-    const real = await realpath(probe).catch(() => null);
-    if (real !== null) {
-      if (real !== root && !real.startsWith(root + path.sep)) throw new ToolError(`${resolved.rel} zeigt aus der Website heraus.`);
-      return resolved;
-    }
-    const parent = path.dirname(probe);
-    if (parent === probe) return resolved;
-    probe = parent;
+  let probe = ctx.dir;
+  for (const part of resolved.rel.split("/")) {
+    probe = path.join(probe, part);
+    const info = await lstat(probe).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!info) break;
+    if (info.isSymbolicLink()) throw new ToolError(`${resolved.rel} enthält eine symbolische Verknüpfung.`);
   }
+  return resolved;
 }
 
 async function writeTracked(ctx: ToolContext, rel: string, full: string, content: string) {
@@ -68,8 +68,8 @@ const FILE_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const folder = str(args, "folder", false);
       const prefix = folder ? relPath(ctx, folder).rel : "";
-      const out = await git(ctx.dir, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", ...(prefix ? ["--", prefix] : [])]);
-      const files = [...new Set(out.split("\0").filter(Boolean))].filter((f) => !BLOCKED.test(f) && existsSync(path.join(ctx.dir, f)));
+      const out = await git(ctx.dir, ["--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "-z", ...(prefix ? ["--", prefix] : [])]);
+      const files = [...new Set(out.split("\0").filter(Boolean))].filter((f) => mayReadSiteFile(ctx, f) && existsSync(path.join(ctx.dir, f)));
       if (files.length === 0) return "Keine Dateien.";
       const shown = files.slice(0, 1500);
       return shown.join("\n") + (files.length > shown.length ? `\n… und ${files.length - shown.length} weitere` : "");
@@ -172,7 +172,7 @@ const FILE_TOOLS: ToolDef[] = [
       const prefix = folder ? relPath(ctx, folder).rel : "";
       const flags = ["grep", "-n", "-I", "--untracked", "--exclude-standard", "-E", ...(args.ignore_case === true ? ["-i"] : []), "-e", pattern];
       try {
-        const out = await git(ctx.dir, [...flags, "--", ...(prefix ? [prefix] : ["."]), ":(exclude)node_modules"]);
+        const out = await git(ctx.dir, [...flags, "--", ...(prefix ? [`:(literal)${prefix}`] : ["."]), ":(exclude)node_modules", ":(glob,exclude,icase)**/.env*", ":(glob,exclude,icase)**/.kern-data/**", ":(glob,exclude,icase)**/node_modules/**"]);
         return clip(out.trim()) || "Keine Treffer.";
       } catch {
         // git grep exits with 1 when nothing matches.
@@ -246,10 +246,20 @@ const FILE_TOOLS: ToolDef[] = [
 
 export const TOOLS: ToolDef[] = [...FILE_TOOLS, ...DATA_TOOLS, ...ACTION_TOOLS];
 
+export function toolsFor(ctx: ToolContext) {
+  return TOOLS.filter(({ name }) => mayUseTool(ctx, name));
+}
+
 export async function runTool(ctx: ToolContext, name: string, args: Args) {
-  const tool = TOOLS.find((t) => t.name === name);
+  const tool = toolsFor(ctx).find((t) => t.name === name);
   if (!tool) return { ok: false, output: `Unbekanntes Werkzeug ${name}.` };
   try {
+    // A streaming run can outlive a membership or its grants.
+    const current = await getSiteContext();
+    if (current.site.id !== ctx.siteId || current.user.id !== ctx.userId || current.role !== ctx.role
+        || ctx.permissions.some(key => !can(current, key)) || !(await assistantFor(current))) {
+      throw new ToolError("Dein Zugriff hat sich geändert. Bitte lade die Website neu.");
+    }
     return { ok: true, output: clip(await tool.run(ctx, args ?? {})) };
   } catch (error) {
     if (!(error instanceof ToolError)) console.error("[kern assistant]", error);

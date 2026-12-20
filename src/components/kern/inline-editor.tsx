@@ -1,5 +1,6 @@
 "use client";
 
+import { VariableMenu } from "@/components/kern/global-variable";
 import { useState } from "react";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
@@ -56,14 +57,15 @@ export function InlineEditor({
   return (
     <div
       className={cn(
-        "rounded-xl border bg-surface transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15",
+        "@container rounded-xl border bg-surface transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15",
         invalid ? "border-danger" : "border-border-strong",
       )}
     >
       {editor ? <EditorContent editor={editor} /> : <div className="min-h-11" />}
+      {editor && <VariableMenu insert={token => editor.chain().focus().insertContent({ type: "text", text: token }).run()} />}
       {marks.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-2 py-1.5">
-          <span className="px-1 text-xs text-muted">{hasSelection ? "Markierung:" : "Wörter markieren, dann:"}</span>
+          <span className="basis-full px-1 text-xs text-muted @lg:basis-auto">{hasSelection ? "Markierung:" : "Wörter markieren, dann:"}</span>
           {marks.map((mark, index) => {
             const isActive = active?.includes(mark.id);
             return (
@@ -75,7 +77,7 @@ export function InlineEditor({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => editor?.chain().focus().toggleMark(`kern-${mark.id}`).run()}
                 className={cn(
-                  "h-7 rounded-md px-2 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                  "min-h-7 max-w-full rounded-md px-2 py-1 [overflow-wrap:anywhere] text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent",
                   isActive ? "bg-accent text-white" : "bg-subtle text-foreground hover:bg-border",
                 )}
               >

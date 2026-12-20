@@ -1,6 +1,7 @@
+import type { Permission } from "@/lib/permissions";
 import { sql } from "drizzle-orm";
 import type { Turn } from "@/lib/assistant";
-import { boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, uniqueIndex, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export type MediaLocation = "repo" | "cms" | "s3";
 
@@ -12,12 +13,14 @@ export const users = pgTable("users", {
   name: text().notNull(),
   /** Platform admin: sees every customer and site in /admin. */
   isAdmin: boolean().notNull().default(false),
+  pluginAccess: boolean().notNull().default(false),
+  bootstrapAdmin: boolean().notNull().default(false),
   /** Disabled users cannot sign in. */
   disabled: boolean().notNull().default(false),
   /** Notification preferences and other per-user settings. */
   preferences: jsonb().$type<Record<string, boolean>>().notNull().default({}),
   createdAt: timestamp().notNull().defaultNow(),
-});
+}, t => [check("user_name_present", sql`${t.name} ~ '[^[:space:]]'`)]);
 
 /** One-time login codes sent by mail. Only a hash of the code is stored. */
 export const loginCodes = pgTable(
@@ -81,7 +84,7 @@ export const aquisaConnection = pgTable("aquisa_connection", {
   connectedAt: timestamp().notNull().defaultNow(),
 });
 
-/** Instance-wide GitHub App, created via the manifest flow in /admin/github. Secrets are encrypted. */
+/** Instance-wide GitHub App, created or connected in /admin/github. Secrets are encrypted. */
 export const githubApp = pgTable("github_app", {
   id: text().primaryKey().default("default"),
   appId: text().notNull(),
@@ -140,6 +143,28 @@ export const sites = pgTable("sites", {
   createdAt: timestamp().notNull().defaultNow(),
 });
 
+/** Shared CMS presentation, independent of the website's content and publishing cycle. */
+export const collectionAppearance = pgTable(
+  "collection_appearance",
+  {
+    siteId: uuid().notNull().references(() => sites.id, { onDelete: "cascade" }),
+    collectionKey: text().notNull(),
+    icon: text(),
+    color: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.siteId, t.collectionKey] })],
+);
+
+export const siteRoles = pgTable("site_roles", {
+  siteId: uuid().notNull().references(() => sites.id, { onDelete: "cascade" }),
+  id: uuid().notNull().defaultRandom(),
+  name: text().notNull(),
+  permissions: jsonb().$type<Permission[]>().notNull().default([]),
+}, (t) => [
+  primaryKey({ columns: [t.siteId, t.id] }),
+  uniqueIndex("site_role_name").on(t.siteId, sql`lower(${t.name})`),
+]);
+
 export const memberships = pgTable(
   "memberships",
   {
@@ -150,10 +175,16 @@ export const memberships = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     role: roleEnum().notNull().default("editor"),
+    customRoleId: uuid(),
+    extras: jsonb().$type<Permission[]>().notNull().default([]),
     lastActiveAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.siteId, t.userId] })],
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.userId] }),
+    foreignKey({ columns: [t.siteId, t.customRoleId], foreignColumns: [siteRoles.siteId, siteRoles.id] }),
+    check("member_custom_viewer", sql`${t.customRoleId} is null or ${t.role} = 'viewer'`),
+  ],
 );
 
 export const invites = pgTable("invites", {
@@ -162,12 +193,18 @@ export const invites = pgTable("invites", {
   siteId: uuid()
     .notNull()
     .references(() => sites.id, { onDelete: "cascade" }),
+  name: text().notNull(),
   email: text().notNull(),
   role: roleEnum().notNull().default("editor"),
+  customRoleId: uuid(),
   invitedBy: uuid().references(() => users.id, { onDelete: "set null" }),
   expiresAt: timestamp().notNull(),
   createdAt: timestamp().notNull().defaultNow(),
-});
+}, (t) => [
+  foreignKey({ columns: [t.siteId, t.customRoleId], foreignColumns: [siteRoles.siteId, siteRoles.id] }),
+  check("invite_name_present", sql`${t.name} ~ '[^[:space:]]'`),
+  check("invite_custom_viewer", sql`${t.customRoleId} is null or ${t.role} = 'viewer'`),
+]);
 
 /** Metadata for files in the site's media folder (the files live in git, a copy in S3). */
 export const media = pgTable(
@@ -206,6 +243,8 @@ export const mediaFolders = pgTable(
       .notNull()
       .references(() => sites.id, { onDelete: "cascade" }),
     path: text().notNull(),
+    icon: text().notNull().default("folder"),
+    color: text().notNull().default("Blau"),
     createdAt: timestamp().notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.siteId, t.path] })],
@@ -478,7 +517,7 @@ export const oauthTokens = pgTable(
 
 export type AiProvider = "anthropic" | "openai";
 /** Who may use the AI assistant in the editor: platform admins only, or site members from this role up. */
-export type AiAccess = "app_admin" | "owner" | "admin" | "editor";
+export type AiAccess = "app_admin" | "owner" | "admin" | "editor" | "permission";
 
 /** Instance-wide settings of the AI assistant. API keys are encrypted (AES-GCM, KERN_SECRET). */
 export const aiSettings = pgTable("ai_settings", {
@@ -526,3 +565,20 @@ export const seoKeywords = pgTable(
   },
   (t) => [primaryKey({ columns: [t.siteId, t.page] })],
 );
+
+export const passkeys = pgTable("passkeys", {
+  id: text().primaryKey(),
+  userId: uuid().notNull().references(() => users.id, { onDelete: "cascade" }),
+  rpId: text().notNull(),
+  publicKey: text().notNull(),
+  counter: text().notNull(),
+  createdAt: timestamp().notNull().defaultNow(),
+}, t => [index("passkeys_user").on(t.userId)]);
+
+export const passkeyChallenges = pgTable("passkey_challenges", {
+  id: text().primaryKey(),
+  challenge: text().notNull(),
+  origin: text().notNull(),
+  userId: uuid().references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp().notNull(),
+}, t => [index("passkey_expiry").on(t.expiresAt)]);

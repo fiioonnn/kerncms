@@ -1,4 +1,6 @@
+import { TopbarProvider } from "@/components/layout/topbar-slot";
 import { KernProvider } from "@/components/kern/kern-provider";
+import { SearchProvider } from "@/components/layout/command-palette";
 import { Sidebar } from "@/components/layout/sidebar";
 import { SiteUnavailable } from "@/components/layout/site-unavailable";
 import { Topbar } from "@/components/layout/topbar";
@@ -13,13 +15,17 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   if (!result.ok) return <SiteUnavailable {...result.unavailable} />;
   return (
     <KernProvider value={result.data}>
-      <div className="flex min-h-dvh">
-        <Sidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar />
-          <main className="flex-1">{children}</main>
+      <SearchProvider>
+        <div className="flex min-h-dvh">
+          <Sidebar />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <TopbarProvider>
+              <Topbar />
+              <main className="flex-1">{children}</main>
+            </TopbarProvider>
+          </div>
         </div>
-      </div>
+      </SearchProvider>
     </KernProvider>
   );
 }

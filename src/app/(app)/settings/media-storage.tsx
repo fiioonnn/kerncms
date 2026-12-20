@@ -1,5 +1,7 @@
 "use client";
 
+import { SettingsActions } from "./settings-actions";
+
 import { useState, useTransition } from "react";
 import { ArrowRightLeft, CircleAlert, CircleCheck, Cloud, FolderGit2, Loader2, PlugZap, Server, Trash2, type LucideIcon } from "lucide-react";
 import { refreshStatus } from "@/components/history/use-status";
@@ -19,24 +21,21 @@ type Location = "repo" | "cms" | "s3";
 /** "nach …"-Form for messages: "ins Repository", "in den kerncms-Speicher". */
 const INTO: Record<Location, string> = { repo: "ins Repository", cms: "in den kerncms-Speicher", s3: "in den eigenen S3-Speicher" };
 
-const OPTIONS: { id: Location; label: string; icon: LucideIcon; text: string }[] = [
+const OPTIONS: { id: Location; label: string; icon: LucideIcon }[] = [
   {
     id: "repo",
     label: "Im Repository",
     icon: FolderGit2,
-    text: "Dateien liegen im Git-Repository der Website und gehen mit „Veröffentlichen“ live. Gut für wenige, kleine Bilder.",
   },
   {
     id: "cms",
     label: "kerncms-Speicher",
     icon: Server,
-    text: "Dateien liegen bei kerncms und sind sofort online. Das Repository bleibt schlank.",
   },
   {
     id: "s3",
     label: "Eigener S3-Speicher",
     icon: Cloud,
-    text: "Ein eigener Bucket, zum Beispiel Cloudflare R2, AWS S3, Hetzner oder MinIO.",
   },
 ];
 
@@ -50,15 +49,26 @@ function countLabel(files: number, bytes: number) {
   return `${files} ${files === 1 ? "Datei" : "Dateien"} · ${formatBytes(bytes)}`;
 }
 
-export function MediaStorageSettings({ info, canEdit }: { info: MediaStorageInfo; canEdit: boolean }) {
+export function MediaStorageSettings({ info, canEdit, canMove }: { info: MediaStorageInfo; canEdit: boolean; canMove: boolean }) {
   const [storage, setStorage] = useState<Location>(info.storage);
   const [switching, startSwitch] = useTransition();
-  const available = (id: Location) => (id === "s3" ? Boolean(info.custom) : id === "cms" ? info.cmsAvailable : true);
+  const available = (id: Location) => (id === "cms" ? info.cmsAvailable : true);
+
+  const [saving, startSave] = useTransition();
+  const [removing, startRemove] = useTransition();
+  function remove() {
+    startRemove(async () => {
+      const result = await removeSiteStorage();
+      if (!result.ok) toast.error("Nicht entfernt", { description: result.error });
+      else toast.success("S3-Speicher entfernt");
+    });
+  }
 
   function choose(id: Location) {
-    if (id === storage || !canEdit || !available(id)) return;
+    if (switching || saving || removing || id === storage || !canEdit || !available(id)) return;
     const before = storage;
     setStorage(id);
+    if (id === "s3" && !info.customAvailable) return;
     startSwitch(async () => {
       const result = await saveMediaStorage(id);
       if (!result.ok) {
@@ -67,15 +77,17 @@ export function MediaStorageSettings({ info, canEdit }: { info: MediaStorageInfo
         return;
       }
       toast.success(`Neue Uploads gehen jetzt in: ${OPTIONS.find((o) => o.id === id)!.label}`, {
-        description: "Vorhandene Dateien bleiben, wo sie sind. Verschieben kannst du sie unten.",
+        description: "Vorhandene Dateien bleiben an ihrem bisherigen Speicherort.",
       });
     });
   }
 
+  if (!canEdit) return canMove ? <MoveMedia info={info} canEdit /> : null;
+
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection title="Speicherort für neue Uploads" description="Wo Bilder und Dateien landen, die ab jetzt hochgeladen werden.">
-        <div role="radiogroup" aria-label="Speicherort" className="grid gap-3 p-6 md:grid-cols-3">
+      <SettingsSection title="Medienspeicher" description="Legt das Ziel für neue Uploads fest. Vorhandene Dateien bleiben am bisherigen Speicherort.">
+        <div id="storage" role="radiogroup" aria-label="Speicherort" className="grid gap-3 p-4 md:grid-cols-3">
           {OPTIONS.map((option) => {
             const selected = storage === option.id;
             const disabled = !canEdit || !available(option.id);
@@ -87,10 +99,10 @@ export function MediaStorageSettings({ info, canEdit }: { info: MediaStorageInfo
                 role="radio"
                 aria-checked={selected}
                 aria-label={option.label}
-                disabled={disabled && !selected}
+                disabled={switching || saving || removing || (disabled && !selected)}
                 onClick={() => choose(option.id)}
                 className={cn(
-                  "relative flex flex-col gap-3 rounded-xl border p-4 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2",
+                  "relative flex flex-col gap-2 rounded-xl border p-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2",
                   selected ? "border-accent bg-accent-soft/50 ring-1 ring-accent" : "border-border hover:bg-subtle/60",
                   disabled && !selected && "cursor-not-allowed opacity-60 hover:bg-transparent",
                 )}
@@ -102,7 +114,7 @@ export function MediaStorageSettings({ info, canEdit }: { info: MediaStorageInfo
                   <span className="flex-1 text-[15px] font-medium">{option.label}</span>
                   {selected && (switching ? <Loader2 className="size-4 animate-spin text-accent" /> : <CircleCheck className="size-5 text-accent" />)}
                 </span>
-                <span className="text-sm leading-relaxed text-muted">{option.text}</span>
+
                 <span className="mt-auto text-sm font-medium">
                   {option.id === "s3" && !info.custom ? <span className="text-muted">Noch nicht eingerichtet</span> : countLabel(count.files, count.bytes)}
                 </span>
@@ -118,16 +130,23 @@ export function MediaStorageSettings({ info, canEdit }: { info: MediaStorageInfo
             </span>
           </p>
         )}
+        {storage !== "s3" && info.custom && !info.counts.s3.files && !switching && (
+          <div id="s3-remove" className="px-5 py-3">
+            <ConfirmDialog trigger={<><Trash2 />S3-Zugangsdaten entfernen</>}
+              triggerClassName={buttonStyles({ variant: "ghost", className: "text-danger hover:bg-danger-soft" })}
+              title="S3-Zugangsdaten entfernen?" description="Die gespeicherten Zugangsdaten werden gelöscht."
+              confirmLabel="Entfernen" danger onConfirm={remove} />
+          </div>
+        )}
       </SettingsSection>
+      {storage === "s3" && <CustomStorage info={info} saving={saving} startSave={startSave} canEdit={!switching} />}
 
-      <CustomStorage info={info} canEdit={canEdit} inUse={storage === "s3"} />
-
-      <MoveMedia info={info} canEdit={canEdit} />
+      {canMove && Object.values(info.counts).some((c) => c.files > 0) && <MoveMedia info={info} canEdit />}
     </div>
   );
 }
 
-function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEdit: boolean; inUse: boolean }) {
+function CustomStorage({ info, canEdit, saving, startSave }: { info: MediaStorageInfo; canEdit: boolean; saving: boolean; startSave: React.TransitionStartFunction }) {
   const initial: StorageInput = info.custom ?? {
     endpoint: "",
     region: "auto",
@@ -142,14 +161,12 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
   const [test, setTest] = useState<StorageTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [testing, startTest] = useTransition();
-  const [saving, startSave] = useTransition();
-  const [removing, startRemove] = useTransition();
   const set = (patch: Partial<StorageInput>) => {
     setValues((v) => ({ ...v, ...patch }));
     setTest(null);
     setError(null);
   };
-  const busy = testing || saving || removing;
+  const busy = testing || saving;
 
   function runTest() {
     startTest(async () => {
@@ -161,7 +178,7 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
 
   function save() {
     startSave(async () => {
-      const result = await saveSiteStorage(values);
+      const result = await saveSiteStorage(values, !info.customAvailable);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -169,14 +186,6 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
       setTest(result.data);
       setValues((v) => ({ ...v, secretAccessKey: "" }));
       toast.success("S3-Speicher gespeichert");
-    });
-  }
-
-  function remove() {
-    startRemove(async () => {
-      const result = await removeSiteStorage();
-      if (!result.ok) toast.error("Nicht entfernt", { description: result.error });
-      else toast.success("S3-Speicher entfernt");
     });
   }
 
@@ -196,8 +205,8 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
 
   return (
     <SettingsSection
-      title="Eigener S3-Speicher"
-      description="Zugangsdaten werden verschlüsselt gespeichert. Der Bucket muss über die öffentliche Adresse lesbar sein, damit die Website die Bilder zeigen kann."
+      id="s3-credentials" title="Eigener S3-Speicher"
+      description="Speichern prüft die Zugangsdaten und aktiviert S3 für neue Uploads. Der Bucket muss über die öffentliche Adresse lesbar sein, damit die Website die Bilder zeigen kann."
       action={
         info.custom ? (
           <span className="flex items-center gap-1.5 text-sm font-medium text-success">
@@ -212,10 +221,10 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
         {field("region", "Region", "Bei R2 „auto“, bei AWS zum Beispiel eu-central-1.")}
         {field("bucket", "Bucket", "Name des Buckets.")}
         {field("accessKeyId", "Access Key", "Schlüssel mit Schreibrechten auf den Bucket.")}
-        {field("secretAccessKey", "Secret Key", info.custom ? "Gespeichert. Leer lassen, um ihn zu behalten." : "Wird verschlüsselt gespeichert.", { type: "password", autoComplete: "new-password" })}
+        {field("secretAccessKey", "Secret Key", "Wird verschlüsselt gespeichert. Leer lassen, um einen vorhandenen Schlüssel zu behalten.", { type: "password", autoComplete: "new-password" })}
         {field("publicUrl", "Öffentliche Adresse", "Unter dieser Adresse sind die Dateien im Internet erreichbar, zum Beispiel https://bilder.baeckerei-mueller.de")}
         {field("prefix", "Ordner", "Unterordner im Bucket, zum Beispiel media/. Leer lassen für die oberste Ebene.")}
-        <SettingsRow label="Path-Style-Adressen" description="Für MinIO und die meisten S3-kompatiblen Anbieter an, für AWS aus." compact>
+        <SettingsRow id="s3-style" label="Path-Style-Adressen" description="Für MinIO und die meisten S3-kompatiblen Anbieter an, für AWS aus." compact>
           <Switch label="Path-Style" checked={values.forcePathStyle} onCheckedChange={(forcePathStyle) => set({ forcePathStyle })} className="[&>span:first-child]:sr-only" />
         </SettingsRow>
       </fieldset>
@@ -237,34 +246,14 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
 
       {canEdit && (
         <div className="flex flex-wrap items-center gap-3 px-6 py-4">
-          {info.custom && (
-            <ConfirmDialog
-              trigger={
-                <>
-                  {removing ? <Loader2 className="animate-spin" /> : <Trash2 />}
-                  Entfernen
-                </>
-              }
-              triggerClassName={buttonStyles({ variant: "ghost", className: "mr-auto -ml-2 text-danger hover:bg-danger-soft" })}
-              title="S3-Speicher entfernen?"
-              description={
-                inUse
-                  ? "Neue Uploads gehen noch in diesen Speicher. Wähle zuerst oben einen anderen Speicherort."
-                  : "Die Zugangsdaten werden gelöscht. Das geht nur, wenn dort keine Dateien mehr liegen."
-              }
-              confirmLabel="Entfernen"
-              danger
-              onConfirm={remove}
-            />
-          )}
-          <Button variant="secondary" onClick={runTest} disabled={busy} className={info.custom ? "" : "ml-auto"}>
+          <Button id="s3-test" variant="secondary" onClick={runTest} disabled={busy} className={info.custom ? "" : "ml-auto"}>
             {testing ? <Loader2 className="animate-spin" /> : <PlugZap />}
             Verbindung testen
           </Button>
-          <Button onClick={save} disabled={busy}>
+          <SettingsActions><Button id="s3-save" onClick={save} disabled={busy}>
             {saving && <Loader2 className="animate-spin" />}
             Speichern
-          </Button>
+          </Button></SettingsActions>
         </div>
       )}
     </SettingsSection>
@@ -272,7 +261,7 @@ function CustomStorage({ info, canEdit, inUse }: { info: MediaStorageInfo; canEd
 }
 
 function MoveMedia({ info, canEdit }: { info: MediaStorageInfo; canEdit: boolean }) {
-  const targets = OPTIONS.filter((o) => (o.id === "s3" ? Boolean(info.custom) : o.id === "cms" ? info.cmsAvailable : true));
+  const targets = OPTIONS.filter((o) => (o.id === "s3" ? info.customAvailable : o.id === "cms" ? info.cmsAvailable : true));
   const [target, setTarget] = useState<Location>(info.storage);
   const [confirm, setConfirm] = useState(false);
   const [moving, startMove] = useTransition();
@@ -296,8 +285,8 @@ function MoveMedia({ info, canEdit }: { info: MediaStorageInfo; canEdit: boolean
 
   return (
     <SettingsSection
-      title="Medien verschieben"
-      description="Zieht vorhandene Dateien in einen anderen Speicher um und passt alle Verweise in Seiten, Inhalten und Globals an."
+      id="move-media" title="Medien verschieben"
+      description="Zieht vorhandene Dateien in einen anderen Speicher um und passt alle Verweise in Seiten, Sammlungen und Website-Informationen an."
     >
       <SettingsRow icon={ArrowRightLeft} label="Ziel" description={outside === 0 ? `Alle Dateien liegen schon dort.` : `${outside} ${outside === 1 ? "Datei wird" : "Dateien werden"} verschoben.`}>
         <div className="flex flex-wrap items-center gap-3">
@@ -330,7 +319,7 @@ function MoveMedia({ info, canEdit }: { info: MediaStorageInfo; canEdit: boolean
         open={confirm}
         onOpenChange={setConfirm}
         title={`${outside} ${outside === 1 ? "Datei" : "Dateien"} ${INTO[target]} verschieben?`}
-        description="Verweise in Seiten, Inhalten und Globals werden angepasst und als Änderung gespeichert. Live geht das mit dem nächsten Veröffentlichen."
+        description="Verweise in Seiten, Sammlungen und Website-Informationen werden angepasst und als Änderung gespeichert. Live geht das mit dem nächsten Veröffentlichen."
         confirmLabel="Verschieben"
         onConfirm={move}
       />

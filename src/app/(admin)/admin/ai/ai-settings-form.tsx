@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { KeyRound, Loader2, Save, Trash2 } from "lucide-react";
@@ -22,6 +23,7 @@ const accessItems = [
   { value: "owner", label: "Ab Inhaber der Website" },
   { value: "admin", label: "Ab Admin der Website" },
   { value: "editor", label: "Ab Redakteur" },
+  { value: "permission", label: "Nach Website-Berechtigung" },
 ];
 
 export function AiSettingsForm({
@@ -159,9 +161,11 @@ export function AiSettingsForm({
                 className="font-mono"
               />
               {hint && (
-                <Button variant="secondary" size="icon" aria-label="Schlüssel entfernen" disabled={removing} onClick={remove}>
-                  {removing ? <Loader2 className="animate-spin" /> : <Trash2 />}
-                </Button>
+                <Tooltip label="Schlüssel entfernen">
+                  <Button variant="secondary" size="icon" aria-label="Schlüssel entfernen" disabled={removing} onClick={remove}>
+                    {removing ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                  </Button>
+                </Tooltip>
               )}
             </div>
             <Description>
@@ -197,7 +201,7 @@ export function AiSettingsForm({
         <CardContent className="pt-5">
           <Select label="Verfügbar für" items={accessItems} value={access} onValueChange={(value) => setAccess(value as AiAccess)} />
           <p className="mt-2 text-sm text-muted">
-            Der Assistent kann den gesamten Code der Website ändern, also auch Aufbau und Design. Gib ihn nur Personen, denen du das zutraust.
+            Die Website-Berechtigung erlaubt auch eigenen Rollen und einzelnen Personen den Zugriff. Direkte Codeänderungen sind Inhabern und Website-Admins vorbehalten.
           </p>
         </CardContent>
       </Card>

@@ -2,6 +2,7 @@
 
 import { Fragment, useRef, useState } from "react";
 import { Check, CircleAlert, FileCode2, FileText, Globe, LayoutPanelTop, Loader2, Trash2, Type, X, type LucideIcon } from "lucide-react";
+import { useKern } from "@/components/kern/kern-provider";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
@@ -40,6 +41,7 @@ export function useAssistantChat({
   beforeSend?: () => Promise<void>;
   onDone: (files: string[]) => void;
 }) {
+  const { site } = useKern();
   const [chatId, setChatId] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -78,7 +80,7 @@ export function useAssistantChat({
       await beforeSend?.();
       const response = await fetch("/api/assistant", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-kern-site": site.id },
         body: JSON.stringify({ chatId, message: content, attachments: sent, page, mode }),
         signal: controller.signal,
       });
@@ -291,14 +293,16 @@ export function AttachmentChip({ attachment, onRemove }: { attachment: Attachmen
       <Icon className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
       <span className={cn("truncate", !onRemove && "pr-1")}>{attachment.label}</span>
       {onRemove && (
-        <button
-          type="button"
-          aria-label={`${attachment.label} entfernen`}
-          onClick={onRemove}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <X className="size-3.5" strokeWidth={2} />
-        </button>
+        <Tooltip label={`${attachment.label} entfernen`}>
+          <button
+            type="button"
+            aria-label={`${attachment.label} entfernen`}
+            onClick={onRemove}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <X className="size-3.5" strokeWidth={2} />
+          </button>
+        </Tooltip>
       )}
     </span>
   );

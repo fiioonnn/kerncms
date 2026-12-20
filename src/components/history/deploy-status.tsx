@@ -3,14 +3,13 @@
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Check, CircleAlert, CircleCheck, GitBranch, Loader2, X } from "lucide-react";
-import { PendingList, PublishButton } from "@/components/actions/publish";
+import { Check, CircleAlert, CircleCheck, Loader2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
 import type { DeployStep } from "@/db/schema";
 import { formatWhen } from "@/lib/admin-format";
 import { cn } from "@/lib/utils";
-import { pendingFiles, useStatus } from "./use-status";
+import { useStatus } from "./use-status";
 
 function Steps({ steps }: { steps: DeployStep[] }) {
   return (
@@ -55,12 +54,11 @@ function Steps({ steps }: { steps: DeployStep[] }) {
   );
 }
 
-/** Topbar pill: open draft changes, or the running / just finished publish. Polls /api/status. */
+/** Show the running or recently finished publication in the topbar. */
 export function DeployStatus() {
   const status = useStatus();
   const router = useRouter();
   const deploy = status?.deploy ?? null;
-  const files = pendingFiles(status);
   const lastStatus = useRef<string | null>(null);
 
   // Toast once when a running publish finishes.
@@ -112,7 +110,7 @@ export function DeployStatus() {
           </div>
           <Steps steps={deploy.steps} />
           <div className="border-t border-border px-5 py-3">
-            <Link href="/history" className="text-sm font-medium text-accent hover:underline">
+            <Link href="/website?tab=history" className="text-sm font-medium text-accent hover:underline">
               Alle Veröffentlichungen ansehen
             </Link>
           </div>
@@ -121,30 +119,5 @@ export function DeployStatus() {
     );
   }
 
-  if (files.length === 0) return null;
-
-  return (
-    <Popover>
-      <PopoverTrigger
-        aria-label={files.length === 1 ? "1 Änderung im Entwurf" : `${files.length} Änderungen im Entwurf`}
-        className="hidden h-9 shrink-0 items-center gap-2 rounded-full bg-warning-soft px-3.5 text-sm font-medium whitespace-nowrap text-warning transition-colors hover:bg-warning/15 sm:inline-flex"
-      >
-        <GitBranch className="size-4" />
-        {files.length === 1 ? "1 Änderung" : `${files.length} Änderungen`}
-        <span className="hidden @5xl:inline">im Entwurf</span>
-      </PopoverTrigger>
-      <PopoverContent>
-        <div className="border-b border-border px-5 py-4">
-          <h3 className="text-base font-semibold">Offene Änderungen</h3>
-          <p className="text-sm text-muted">Noch nicht auf der Website sichtbar</p>
-        </div>
-        <div className="p-3">
-          <PendingList files={files} max={6} />
-        </div>
-        <div className="border-t border-border p-4">
-          <PublishButton className="w-full" />
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
+  return null;
 }

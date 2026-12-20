@@ -13,7 +13,7 @@ import { getWorkspace } from "../sites";
 /** Reads the page as the preview renders it (the draft) and returns its SEO facts and focus keyword. */
 export async function analyzeSeo(name: string) {
   return run(async (): Promise<{ facts: SeoFacts; keyword: string }> => {
-    const ws = await getWorkspace("viewer");
+    const ws = await getWorkspace();
     const page = await readPage(ws.dir, ws.config, name);
     const [facts, [row]] = await Promise.all([
       analyzePreview(ws.site.id, page.path),
@@ -29,7 +29,7 @@ export async function analyzeSeo(name: string) {
 
 export async function saveSeoKeyword(name: string, keyword: string) {
   return run(async () => {
-    const ws = await getWorkspace("editor");
+    const ws = await getWorkspace("pages.settings");
     await readPage(ws.dir, ws.config, name);
     const value = keyword.replace(/\s+/g, " ").trim().slice(0, 100);
     if (!value) {
@@ -49,7 +49,7 @@ export type PageSpeedResult = { state: "off" } | { state: "no-url" } | { state: 
 /** PageSpeed of the live page (cached for a few hours; `fresh` runs it again). */
 export async function pageSpeedOf(name: string, fresh = false) {
   return run(async (): Promise<PageSpeedResult> => {
-    const ws = await getWorkspace("viewer");
+    const ws = await getWorkspace();
     const page = await readPage(ws.dir, ws.config, name);
     if (!pageSpeedEnabled()) return { state: "off" };
     if (!ws.site.liveUrl) return { state: "no-url" };
@@ -72,7 +72,7 @@ async function outcome<T>(enabled: boolean, load: () => Promise<T>): Promise<Out
 /** Where the site shows up for a search phrase: normal Google results (Serper) and Google Maps. Cached for a day. */
 export async function googlePositions(phrase: string) {
   return run(async (): Promise<PositionsResult> => {
-    const ws = await getWorkspace("viewer");
+    const ws = await getWorkspace();
     const liveUrl = ws.site.liveUrl;
     if (!liveUrl) return { state: "no-url" };
     const query = phrase.replace(/\s+/g, " ").trim().slice(0, 100);

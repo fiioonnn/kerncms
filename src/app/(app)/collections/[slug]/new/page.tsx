@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+import { getSiteContext } from "@/server/sites";
 import { CollectionForm } from "@/components/collections/collection-form";
 import { PageContainer } from "@/components/layout/page-container";
 import { getCollection } from "@/server/queries";
@@ -9,10 +11,11 @@ export async function generateMetadata({ params }: PageProps<"/collections/[slug
 
 export default async function NewEntryPage({ params }: PageProps<"/collections/[slug]/new">) {
   const { slug } = await params;
+  if (!(await getSiteContext()).permissions.includes("entries.create")) redirect(`/collections/${slug}`);
   const { collection } = await getCollection(slug);
 
   return (
-    <PageContainer>
+    <PageContainer className="pt-4 lg:pt-4">
       <CollectionForm collection={collection} />
     </PageContainer>
   );

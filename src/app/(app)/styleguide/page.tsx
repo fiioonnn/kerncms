@@ -1,3 +1,4 @@
+import { Tooltip } from "@/components/ui/overlay";
 import Link from "next/link";
 import { ArrowRight, Inbox, Plus } from "lucide-react";
 import { InputDemos, MediaDemos, RichTextDemo } from "./component-demos";
@@ -158,9 +159,11 @@ export default function StyleguidePage() {
               <Plus />
               Mit Icon
             </Button>
-            <Button variant="secondary" size="icon" aria-label="Hinzufügen">
-              <Plus />
-            </Button>
+            <Tooltip label="Hinzufügen">
+              <Button variant="secondary" size="icon" aria-label="Hinzufügen">
+                <Plus />
+              </Button>
+            </Tooltip>
           </div>
         </div>
       </Section>

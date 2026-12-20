@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { Toast } from "@base-ui/react/toast";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -40,12 +41,14 @@ function ToastList() {
           <Toast.Title className="text-[15px] leading-snug font-semibold" />
           {hasDescription && <Toast.Description className="text-sm leading-snug text-muted" />}
         </div>
-        <Toast.Close
-          aria-label="Schließen"
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <X className="size-4" strokeWidth={1.75} />
-        </Toast.Close>
+        <Tooltip label="Schließen">
+          <Toast.Close
+            aria-label="Schließen"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <X className="size-4" strokeWidth={1.75} />
+          </Toast.Close>
+        </Tooltip>
       </Toast.Root>
     );
   });

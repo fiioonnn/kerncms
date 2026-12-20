@@ -1,12 +1,13 @@
 import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
+import { effective } from "@/lib/permissions";
 import { db } from "@/db";
-import { memberships, sites, type Role, type Site } from "@/db/schema";
+import { memberships, siteRoles, sites, type Role, type Site } from "@/db/schema";
 import { CONFIG_FILE, findCollection, findGlobal, loadConfig, parseConfig } from "./config";
 import { getChangeSet, listEntries, listPages, readEntry, readGlobal, readPage } from "./content";
-import { appOrigin } from "./custom-domains";
+import { appOrigin, hostCustomer } from "./custom-domains";
 import { ensureWorktree } from "./git";
 import type { TokenUser } from "./oauth";
 import { readSkillFile } from "./skill";
@@ -40,16 +41,19 @@ const str = (args: Json, key: string, required = true) => {
 };
 
 /** Sites the user can open, like the site switcher (platform admins see all, as owner). */
-async function sitesOf(user: TokenUser): Promise<{ site: Site; role: Role }[]> {
+async function sitesOf(user: TokenUser): Promise<{ site: Site; role: Role; customName: string | null; schema: boolean }[]> {
+  const customer = await hostCustomer();
   const rows = await db
-    .select({ site: sites, role: memberships.role })
+    .select({ site: sites, role: memberships.role, customRoleId: memberships.customRoleId, extras: memberships.extras, custom: siteRoles })
     .from(memberships)
     .innerJoin(sites, eq(sites.id, memberships.siteId))
-    .where(eq(memberships.userId, user.id))
+    .leftJoin(siteRoles, and(eq(siteRoles.siteId, memberships.siteId), eq(siteRoles.id, memberships.customRoleId)))
+    .where(and(eq(memberships.userId, user.id), customer ? eq(sites.customerId, customer.id) : undefined))
     .orderBy(asc(sites.name));
-  if (!user.isAdmin) return rows;
-  const all = await db.select().from(sites).orderBy(asc(sites.name));
-  return all.map((site) => rows.find((r) => r.site.id === site.id) ?? { site, role: "owner" as Role });
+  const allowed = rows.map(r => ({ site: r.site, role: r.role, customName: r.custom?.name ?? null, schema: effective(r, r.custom).includes("settings.schema") }));
+  if (!user.isAdmin) return allowed;
+  const all = await db.select().from(sites).where(customer ? eq(sites.customerId, customer.id) : undefined).orderBy(asc(sites.name));
+  return all.map((site) => allowed.find((r) => r.site.id === site.id) ?? { site, role: "owner" as Role, customName: null, schema: true });
 }
 
 /** A site by id or (case-insensitive) name, if the user may read it. */
@@ -126,7 +130,7 @@ const TOOLS: Tool[] = [
     async run(user) {
       const list = await sitesOf(user);
       if (list.length === 0) return "Keine Websites.";
-      return json(list.map(({ site, role }) => ({ id: site.id, name: site.name, liveUrl: site.liveUrl, branch: site.branch, role })));
+      return json(list.map(({ site, role, customName }) => ({ id: site.id, name: site.name, liveUrl: site.liveUrl, branch: site.branch, role: customName ?? role })));
     },
   },
   {
@@ -135,7 +139,8 @@ const TOOLS: Tool[] = [
     description: "The site's kern.config.yaml (as in the current draft) plus a parsed summary.",
     inputSchema: { type: "object", properties: siteArg, required: ["site"] },
     async run(user, args) {
-      const { dir } = await siteFor(user, str(args, "site"));
+      const { dir, schema } = await siteFor(user, str(args, "site"));
+      if (!schema) throw new ToolError("Kein Zugriff auf die Konfigurationsdatei.");
       const raw = await readFile(path.join(dir, CONFIG_FILE), "utf8").catch(() => null);
       if (raw === null) throw new ToolError("Die Website hat keine kern.config.yaml.");
       let parsed: string;

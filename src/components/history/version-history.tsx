@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { GitCommitHorizontal, Loader2, RotateCcw } from "lucide-react";
 import { formatChange } from "@/components/collections/format";
-import { useCan, useKern } from "@/components/kern/kern-provider";
+import { mayChangeVersion } from "@/lib/permissions";
+import { useKern } from "@/components/kern/kern-provider";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogContent } from "@/components/ui/dialog";
 import { Avatar, Badge } from "@/components/ui/display";
@@ -217,7 +218,7 @@ export function RemoteFileDiff({
 }
 
 export function RestoreButton({ file, sha, onRestored }: { file: string; sha: string; onRestored?: () => void }) {
-  const canEdit = useCan("editor");
+  const canEdit = mayChangeVersion(useKern(), file, "history.restore");
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();

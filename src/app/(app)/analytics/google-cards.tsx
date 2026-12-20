@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { formatDateTime } from "@/components/collections/format";
 import { Suspense } from "react";
 import { eq } from "drizzle-orm";
 import { ExternalLink, Loader2 } from "lucide-react";
@@ -12,6 +14,7 @@ import { seoKeywords } from "@/db/schema";
 import { cn } from "@/lib/utils";
 import { getPages } from "@/server/queries";
 import {
+  googleOverview,
   liveUrlOf,
   mapsBusiness,
   mapsEnabled,
@@ -307,12 +310,12 @@ function NotSetUp({
 export async function GoogleCards() {
   const speed = pageSpeedEnabled();
   const found = mapsEnabled() || serperEnabled();
-  const ws = await getWorkspace("viewer");
+  const ws = await getWorkspace("analytics.read");
   const liveUrl = ws.site.liveUrl;
   const admin = ws.user.isAdmin;
 
   return (
-    <section className="mt-8 flex flex-col gap-4">
+    <section id="google" className="mt-8 flex scroll-mt-24 flex-col gap-4">
       <div className="flex flex-col gap-0.5">
         <h2 className="text-lg font-semibold tracking-tight">SEO</h2>
         <p className="text-[15px] text-muted">
@@ -367,5 +370,59 @@ export async function GoogleCards() {
         )}
       </div>
     </section>
+  );
+}
+
+function Score({ label, score }: { label: string; score: number | null }) {
+  const color = score === null ? "text-muted" : score >= 90 ? "text-success" : score >= 50 ? "text-warning" : "text-danger";
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <div className={cn("relative grid size-14 place-items-center text-lg font-semibold tabular-nums", color)}>
+        <svg aria-hidden className="absolute inset-0 size-full -rotate-90" viewBox="0 0 56 56" fill="none" stroke="currentColor" strokeWidth="4">
+          <circle cx="28" cy="28" r="25" opacity=".14" />
+          <circle cx="28" cy="28" r="25" pathLength="100" strokeDasharray={`${score ?? 0} 100`} strokeLinecap="round" />
+        </svg>
+        {score ?? "–"}
+      </div>
+      <span className="text-center text-xs text-muted">{label}</span>
+    </div>
+  );
+}
+
+export async function GoogleSummary({ refresh, days }: { refresh: boolean; days: string | number }) {
+  const { site } = await getWorkspace("analytics.read");
+  const { speed, rank } = site.liveUrl ? await googleOverview(site.liveUrl, site.name, refresh) : { speed: null, rank: null };
+  const scores = speed?.value.scores;
+  return (
+    <Card className="@container flex flex-col gap-4 p-5">
+      <h2 className="text-lg font-semibold tracking-tight">Google und Ladezeiten</h2>
+      {scores && (
+        <div>
+          <div className="grid grid-cols-2 gap-y-3 @sm:grid-cols-4">
+            <Score label="Performance" score={scores.performance} />
+            <Score label="Barrierefreiheit" score={scores.accessibility} />
+            <Score label="Best Practices" score={scores.bestPractices} />
+            <Score label="SEO" score={scores.seo} />
+          </div>
+          <p className="mt-3 text-center text-xs text-muted">Mobil · {formatDateTime(speed.value.fetchedAt)}</p>
+        </div>
+      )}
+      {rank && (
+        <div className="flex items-center gap-3 border-t border-border pt-3">
+          <span className="grid size-14 shrink-0 place-items-center rounded-full border-4 border-accent/20 text-lg font-semibold text-accent">
+            {rank.value.position ? `#${rank.value.position}` : "–"}
+          </span>
+          <div className="min-w-0 text-sm">
+            <p className="font-medium [overflow-wrap:anywhere]">{rank.value.query}</p>
+            <p className="text-xs text-muted">{rank.value.position ? "Google-Suche" : `Kein Treffer unter ${rank.value.checked} Ergebnissen`} · {formatDateTime(new Date(rank.at).toISOString())}</p>
+          </div>
+        </div>
+      )}
+      {!scores && !rank && <p className="text-sm text-muted">{site.liveUrl ? "Noch keine Messung gespeichert." : "Keine Live-Adresse hinterlegt."}</p>}
+      {(speed?.failed || rank?.failed) && <p className="text-sm text-warning">Aktualisierung fehlgeschlagen. Letzter Messstand wird angezeigt.</p>}
+      {site.liveUrl && <Link prefetch={false} scroll={false} href={`/?days=${days}&google=1#google`} className="text-sm font-medium text-accent hover:underline">
+        {refresh ? "Details ansehen" : "Google-Daten laden"}
+      </Link>}
+    </Card>
   );
 }

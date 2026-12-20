@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { Check, CircleCheck, CircleX, ExternalLink, Inbox, Send, X } from "lucide-react";
 import { RemoteFileDiff, useFileLabel } from "@/components/history/version-history";
-import { useCan, useKern } from "@/components/kern/kern-provider";
+import { useCan } from "@/components/kern/kern-provider";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Avatar, Badge, Card, PageHeader } from "@/components/ui/display";
@@ -59,8 +59,8 @@ function StatusBadge({ status }: { status: Status }) {
 }
 
 export function ApprovalsView({ requests, pendingFiles }: { requests: ApprovalRow[]; pendingFiles: string[] }) {
-  const { role } = useKern();
-  const canReview = useCan("admin");
+  const canRequest = useCan("approval.request");
+  const canReview = useCan("approval.review");
   const router = useRouter();
   const label = useFileLabel();
   const [tab, setTab] = useState<Status>("open");
@@ -104,7 +104,7 @@ export function ApprovalsView({ requests, pendingFiles }: { requests: ApprovalRo
       <PageHeader
         title="Freigaben"
         description="Änderungen von Redakteuren prüfen, bevor sie veröffentlicht werden."
-        actions={role === "editor" && pendingFiles.length > 0 && <RequestApprovalDialog files={pendingFiles} />}
+        actions={canRequest && pendingFiles.length > 0 && <RequestApprovalDialog files={pendingFiles} />}
       />
 
       <Tabs

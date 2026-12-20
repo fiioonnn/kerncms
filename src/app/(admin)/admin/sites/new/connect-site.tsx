@@ -565,7 +565,7 @@ function SummaryList({ summary }: { summary: Summary }) {
       <Row label="Seiten" items={[summary.pages]} mono />
       <Row label="Blöcke" items={summary.blocks} />
       <Row label="Inhalte" items={summary.collections} />
-      <Row label="Globals" items={summary.globals} />
+      <Row label="Informationen" items={summary.globals} />
       <Row label="Formulare" items={summary.forms} />
     </div>
   );

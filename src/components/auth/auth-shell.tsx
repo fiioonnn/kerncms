@@ -1,4 +1,8 @@
-import { Check, MousePointer2 } from "lucide-react";
+import {
+  AlignLeft, ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronUp,
+  CloudUpload, Ellipsis, FileCog, Files, Globe, ImageIcon, Library,
+  Link2, Monitor, MousePointer2, Rows3, SearchCheck, Smartphone, Tablet, Type, Wheat,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** Brand mark (public/logo-mark.svg) plus the name set in Geist, bold and lower case. */
@@ -17,65 +21,76 @@ export function Logo({ size = 32, className }: { size?: number; className?: stri
 /** Stylised preview of editing a page, drawn with markup so it stays crisp and light. */
 function EditorIllustration() {
   return (
-    <div aria-hidden className="relative w-full max-w-[520px] select-none">
+    <div aria-hidden className="relative w-full select-none">
       <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-popover">
-        {/* Browser bar */}
-        <div className="flex h-10 items-center gap-2 border-b border-border bg-subtle/70 px-4">
-          <span className="size-2.5 rounded-full bg-border-strong" />
-          <span className="size-2.5 rounded-full bg-border-strong" />
-          <span className="size-2.5 rounded-full bg-border-strong" />
-          <span className="ml-3 h-6 flex-1 rounded-md bg-surface px-3 text-[11px] leading-6 text-muted">baeckerei-mueller.de</span>
+        <div className="flex items-center gap-3 border-b border-border p-3 text-muted">
+          <ArrowLeft className="size-4" />
+          <span className="flex items-center gap-3 rounded-lg bg-subtle py-1 pr-3 pl-1">
+            <Monitor className="size-6 rounded-md bg-surface p-1 text-accent shadow-card" />
+            <Tablet className="size-3.5" />
+            <Smartphone className="size-3.5" />
+          </span>
+          <Ellipsis className="ml-auto size-4" />
+          <span className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-2 text-[11px] font-medium text-white">
+            <CloudUpload className="size-3.5" /> Veröffentlichen
+          </span>
         </div>
-        {/* Page */}
-        <div className="flex flex-col gap-9 p-7">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold">Bäckerei Müller</span>
-            <span className="flex gap-3 text-[11px] text-muted">
-              <span>Sortiment</span>
-              <span>Über uns</span>
-              <span>Kontakt</span>
-            </span>
+        <div className="grid grid-cols-[minmax(0,1fr)_36%_35px]">
+          <div className="bg-[#fffbf3] text-[#502f1e]">
+            <div className="flex items-center gap-1.5 px-3 py-4 text-xs font-bold tracking-tight">
+              <Wheat className="size-4 text-[#ab6435]" /> Bäckerei Müller
+            </div>
+            <div className="relative mt-5 border-2 border-accent bg-[#f7ebd8] px-3.5 py-6">
+              <span className="absolute -top-5 -left-0.5 rounded-t bg-accent px-2 py-0.5 text-[10px] font-medium text-white">Startbereich</span>
+              <p className="font-serif text-[clamp(20px,1.9vw,28px)] leading-tight font-bold tracking-tight">
+                Jeden Morgen<br />frisches Brot
+              </p>
+              <MousePointer2 className="absolute top-[38%] left-[57%] size-6 fill-foreground text-surface drop-shadow" strokeWidth={1.5} />
+              <p className="mt-3 text-[11px] leading-relaxed">Mit regionalem Mehl und viel Zeit gebacken. Seit 1962.</p>
+              <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#502f1e] px-3 py-2 text-[10px] font-medium text-white">
+                Zum Sortiment <ArrowUpRight className="size-3" />
+              </span>
+            </div>
           </div>
-          <div className="relative rounded-xl outline-2 outline-offset-4 outline-accent">
-            <span className="absolute -top-[30px] -left-1 rounded-t-md rounded-br-md bg-accent px-2 py-1 text-[11px] font-semibold text-white">Hero</span>
-            <p className="text-[26px] leading-tight font-semibold tracking-tight">
-              Frisches Brot,{" "}
-              <span className="rounded bg-warning-soft px-1 box-decoration-clone">jeden Morgen</span> aus unserer Backstube
-              <span className="ml-0.5 inline-block h-7 w-0.5 translate-y-1 animate-pulse bg-accent" />
-            </p>
-            <p className="mt-3 text-[13px] text-muted">Seit 1962 backen wir mit Zeit, Handwerk und regionalem Mehl.</p>
+          <div className="border-x border-border text-[11px]">
+            <div className="flex items-center gap-1.5 border-b border-border px-2 py-4 font-semibold">
+              <ArrowLeft className="size-3" /> Startbereich
+            </div>
+            <div className="m-2 rounded-lg bg-accent-soft p-2 text-accent ring-1 ring-accent/15">
+              <div className="flex items-center gap-1 font-medium">
+                <Type className="size-3" /> Überschrift <ChevronUp className="ml-auto size-3" />
+              </div>
+              <div className="mt-2 rounded-md border border-accent bg-surface p-1.5 leading-relaxed text-foreground">
+                Jeden Morgen frisches Brot<span className="inline-block h-3 w-px translate-y-0.5 bg-accent motion-safe:animate-pulse" />
+              </div>
+            </div>
+            {([["Text", AlignLeft], ["Bild", ImageIcon], ["Link", Link2]] as const).map(([label, Icon]) => (
+              <div key={label} className="flex items-center gap-1 px-4 py-3 font-medium">
+                <Icon className="size-3 text-muted" /> {label} <ChevronDown className="ml-auto size-3 text-muted" />
+              </div>
+            ))}
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            {["#e8c9a0", "#d9a86c", "#c98f55"].map((color) => (
-              <div key={color} className="aspect-[4/3] rounded-lg" style={{ background: `linear-gradient(135deg, ${color}, #f3e3cc)` }} />
+          <div className="flex flex-col items-center gap-2 py-2 text-muted">
+            {[Files, Rows3, FileCog, Globe, Library, SearchCheck].map((Icon, index) => (
+              <Icon key={index} className={cn("size-7 rounded-lg p-1.5", Icon === Rows3 && "bg-accent-soft text-accent")} />
             ))}
           </div>
         </div>
       </div>
-      {/* Floating bits */}
-      <MousePointer2 className="absolute top-[46%] left-[58%] size-6 fill-foreground text-surface drop-shadow" strokeWidth={1.5} />
-      <div className="absolute -right-4 -bottom-5 flex items-center gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 shadow-popover sm:-right-8">
-        <span className="flex size-7 items-center justify-center rounded-full bg-success-soft text-success">
-          <Check className="size-4" strokeWidth={2.5} />
+      <div className="absolute -right-4 -bottom-5 flex items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs font-medium shadow-popover">
+        <span className="flex size-5 items-center justify-center rounded-full bg-success-soft text-success">
+          <Check className="size-3" strokeWidth={3} />
         </span>
-        <span className="flex flex-col leading-tight">
-          <span className="text-[13px] font-semibold">Veröffentlichung gestartet</span>
-          <span className="text-[11px] text-muted">Die Website wird jetzt gebaut.</span>
-        </span>
-      </div>
-      <div className="absolute -top-16 -left-4 flex items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 shadow-popover sm:-left-8">
-        <span className="text-[11px] text-muted">Markierung:</span>
-        <span className="rounded-md bg-subtle px-2 py-1 text-[11px] font-medium text-foreground">Akzent</span>
-        <span className="rounded-md bg-accent px-2 py-1 text-[11px] font-medium text-white">Marker</span>
+        Entwurf gespeichert
       </div>
     </div>
   );
 }
 
 const points = [
-  "Texte und Bilder direkt auf der Seite ändern",
-  "Jede Änderung als Version gesichert, jederzeit wiederherstellbar",
-  "Veröffentlichen, wenn alles passt, auf Wunsch mit Freigabe",
+  "Seitenbereich mit einem Klick auswählen",
+  "Feld rechts aufklappen und Inhalt bearbeiten",
+  "Links in der Vorschau per Rechtsklick öffnen",
 ];
 
 export function AuthShell({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
@@ -95,14 +110,14 @@ export function AuthShell({ title, description, children }: { title: string; des
         <p className="text-sm text-muted">Inhalte bleiben in deinem Git-Repository. Keine Passwörter, keine Tracking-Cookies.</p>
       </div>
 
-      <div className="relative hidden overflow-hidden border-l border-border bg-accent-soft/60 lg:flex lg:flex-col lg:items-center lg:justify-center lg:gap-14 lg:px-16">
+      <div className="relative hidden overflow-hidden border-l border-border bg-accent-soft/60 lg:flex lg:flex-col lg:items-center lg:justify-center lg:gap-9 lg:px-10 lg:py-12 xl:px-16">
         <div
           aria-hidden
           className="absolute inset-0 opacity-60"
           style={{ backgroundImage: "radial-gradient(circle at 1px 1px, rgb(47 91 234 / 0.14) 1px, transparent 0)", backgroundSize: "22px 22px" }}
         />
         <div className="relative flex w-full max-w-[520px] flex-col gap-3">
-          <h2 className="text-2xl font-semibold tracking-tight">Deine Website, so einfach wie ein Dokument.</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Ihre Website im visuellen Editor</h2>
           <ul className="flex flex-col gap-2">
             {points.map((point) => (
               <li key={point} className="flex items-center gap-2.5 text-[15px] text-foreground/80">
@@ -114,7 +129,7 @@ export function AuthShell({ title, description, children }: { title: string; des
             ))}
           </ul>
         </div>
-        <div className="relative mt-6 w-full max-w-[520px]">
+        <div className="relative w-full max-w-[520px]">
           <EditorIllustration />
         </div>
       </div>

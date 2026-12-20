@@ -23,8 +23,8 @@ export type AssistantContext = {
 
 const suggestions = [
   "Formuliere die Texte dieser Seite freundlicher.",
-  "Mach die Telefonnummer im Footer zu einem Global, das man im CMS ändern kann.",
-  "Füge dieser Seite einen Block mit häufigen Fragen hinzu.",
+  "Ich möchte die Telefonnummer in der Fußzeile unter „Informationen“ bearbeiten können.",
+  "Füge dieser Seite einen Seitenbereich mit häufigen Fragen hinzu.",
 ];
 
 /** A dashed chip for something the person selected in the editor; a click attaches it. */
@@ -74,7 +74,7 @@ function ContextMenu({ chat, context }: { chat: AssistantChat; context: Assistan
         {context.globals.length > 0 && (
           <>
             <MenuSeparator />
-            <MenuLabel>Globals</MenuLabel>
+            <MenuLabel>Informationen</MenuLabel>
             {context.globals.map((g) => (
               <MenuItem key={g.key} icon={Globe} onClick={() => chat.attach({ kind: "global", key: g.key, label: g.label })}>
                 <span className="truncate">{g.label}</span>
@@ -201,7 +201,7 @@ function ChatBody({ chat, context, onClose }: { chat: AssistantChat; context: As
             ) : chat.turns.length === 0 ? (
               <div className="flex flex-col gap-4">
                 <p className="text-[15px] leading-relaxed text-muted">
-                  Beschreib, was sich ändern soll: Texte, neue Bereiche, Globals oder das Design. Mit <Plus className="inline size-4 align-[-3px]" strokeWidth={1.75} /> hängst du Bereiche, Texte oder Globals als Kontext an. Der Assistent arbeitet im Entwurf, du siehst alles sofort in der Vorschau.
+                  Beschreib, was sich ändern soll: Texte, neue Bereiche, Website-Informationen oder das Design. Mit <Plus className="inline size-4 align-[-3px]" strokeWidth={1.75} /> hängst du Bereiche, Texte oder Website-Informationen als Kontext an. Der Assistent arbeitet im Entwurf, du siehst alles sofort in der Vorschau.
                 </p>
                 <div className="flex flex-col gap-2">
                   {suggestions.map((s) => (
@@ -277,9 +277,11 @@ function ChatBody({ chat, context, onClose }: { chat: AssistantChat; context: As
                     </Button>
                   </Tooltip>
                 ) : (
-                  <Button type="submit" size="icon" aria-label="Senden" className="size-9 rounded-lg" disabled={!draft.trim() || chat.loading}>
-                    <ArrowUp />
-                  </Button>
+                  <Tooltip label="Senden">
+                    <Button type="submit" size="icon" aria-label="Senden" className="size-9 rounded-lg" disabled={!draft.trim() || chat.loading}>
+                      <ArrowUp />
+                    </Button>
+                  </Tooltip>
                 )}
               </div>
             </div>

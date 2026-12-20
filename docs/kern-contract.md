@@ -223,3 +223,11 @@ nächsten Veröffentlichen gelöscht, damit die Live-Website bis dahin weiter fu
 - „Speichern" = Commit auf `kern/draft`.
 - „Veröffentlichen" = Merge von `kern/draft` in `main`, danach Build.
 - `node_modules` der Website wird in den Worktree verlinkt; vorher einmal `pnpm install` im Repo.
+
+## Bedienung im visuellen Editor
+
+Ein Linksklick auf ein markiertes Feld öffnet den ganzen Seitenbereich in der rechten Sidebar. Das passende Accordion öffnet sich und das Feld wird hervorgehoben. Texte ändern Sie im Eingabefeld. Ein Rechtsklick aktiviert Links, Menüs und Buttons. Externe Links benötigen eine Bestätigung. Unter **Weitere Aktionen → Editor-Einstellungen** lassen sich mehrere gleichzeitig geöffnete Abschnitte erlauben.
+
+Die Sidebar enthält Seiten, Seitenbereiche, Seiteneinstellungen, Website-Informationen, Sammlungen und SEO. Bei einem Bereich mit Sammlungsquelle kann das jeweilige Element zusätzlich `data-kern-entry` mit der Eintrags-ID tragen. Die Vorschau öffnet dann den Eintrag. Ohne diese Angabe öffnet sie die Sammlung. Beim Anlegen aus dem Editor führt **Speichern und zurück in den Editor** zurück zur vorherigen Ansicht.
+
+Die Vorschau bietet Desktop, Tablet, Smartphone und eine eigene Breite ab 320 Pixeln. Weitere Informationen enthalten die [Plugin-Anleitung](plugins.md) und die [Website-Informationen](website-informationen.md).

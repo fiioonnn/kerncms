@@ -17,7 +17,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       description={
         firstRun
           ? "Lege das Administrator-Konto an. Danach kannst du dein Team einladen."
-          : "Melde dich mit deiner E-Mail-Adresse an. Du bekommst einen Code per Mail."
+          : "Melde dich mit einem E-Mail-Code oder einem Passkey an."
       }
     >
       <LoginFlow next={typeof next === "string" ? next : undefined} firstRun={firstRun} mailpitUrl={mailpitUrl} />

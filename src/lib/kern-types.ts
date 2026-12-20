@@ -34,6 +34,7 @@ export type FieldDef = {
 };
 
 export type BlockDef = {
+  pluginName?: string;
   type: string;
   label: string;
   description: string;
@@ -64,7 +65,7 @@ export type CollectionDef = {
  */
 export type BlockEntries = { order: string[]; hidden: string[] };
 
-export type GlobalDef = { key: string; label: string; description: string; icon: string; path: string; fields: FieldDef[] };
+export type GlobalDef = { pluginName?: string; key: string; label: string; description: string; icon: string; path: string; fields: FieldDef[] };
 
 export type FormDef = { key: string; label: string; fields: FieldDef[] };
 
@@ -80,6 +81,8 @@ export type KernConfig = {
   pages: { label: string; path: string };
   blocks: BlockDef[];
   collections: CollectionDef[];
+  globalVariables?: boolean;
+  pluginVariables?: GlobalDef[];
   globals: GlobalDef[];
   forms: FormDef[];
   redirects: string | null;

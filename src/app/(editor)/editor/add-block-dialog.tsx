@@ -1,5 +1,7 @@
 "use client";
 
+import { PluginBadge } from "@/components/kern/plugin-badge";
+
 import { Plus } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from "@/components/ui/dialog";
@@ -16,7 +18,7 @@ function BlockChoice({ def, onAdd }: { def: BlockDef; onAdd: (def: BlockDef) => 
         <BlockIcon name={def.icon} className="size-5" strokeWidth={1.75} />
       </span>
       <span className="flex flex-col gap-0.5">
-        <span className="text-base font-medium">{def.label}</span>
+        <span className="flex flex-wrap items-center gap-2 text-base font-medium">{def.label}<PluginBadge name={def.pluginName} /></span>
         {def.description && <span className="text-sm text-muted">{def.description}</span>}
       </span>
     </DialogClose>
@@ -37,13 +39,13 @@ export function AddBlockDialog({
 }) {
   return (
     <Dialog>
-      <DialogTrigger disabled={disabled} className={buttonStyles({ variant: "secondary", className })}>
+      <DialogTrigger disabled={disabled} className={buttonStyles({ variant: "primary", className })}>
         <Plus />
-        Block hinzufügen
+        Seitenbereich hinzufügen
       </DialogTrigger>
-      <DialogContent title="Block hinzufügen" description="Der neue Block erscheint unter dem ausgewählten Block." size="lg">
+      <DialogContent title="Seitenbereich hinzufügen" description="Der neue Seitenbereich erscheint unter dem ausgewählten Seitenbereich." size="lg">
         {blocks.length === 0 ? (
-          <p className="text-[15px] text-muted">In der kern.config.yaml sind keine Blöcke definiert.</p>
+          <p className="text-[15px] text-muted">In der kern.config.yaml sind keine Seitenbereiche definiert.</p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {blocks.map((def) => (

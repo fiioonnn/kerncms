@@ -68,11 +68,11 @@ export function factsFromHtml(html: string, path: string, status: number, origin
     if (el.attribs.hidden !== undefined || el.attribs["aria-hidden"] === "true") return false;
     const level = /^h([1-6])$/.exec(el.name)?.[1];
     if (level) {
-      headings.push({ level: Number(level), text: clean(textOf(el)).slice(0, 160), blockId });
+      headings.push({ level: Number(level), text: clean(textOf(el)).slice(0, 160), blockId, field: el.attribs["data-kern-field"] });
       return;
     }
     if (el.name === "img") {
-      images.push({ src: el.attribs.src ?? "", alt: el.attribs.alt === undefined ? null : el.attribs.alt.trim(), blockId });
+      images.push({ src: el.attribs.src ?? "", alt: el.attribs.alt === undefined ? null : el.attribs.alt.trim(), blockId, field: el.attribs["data-kern-field"] });
       return;
     }
     if (el.name === "a" && el.attribs.href) {
@@ -101,7 +101,7 @@ export function factsFromHtml(html: string, path: string, status: number, origin
       if (!chrome.has(el.name)) return;
       walk(el, (inner, id) => {
         const level = /^h([1-6])$/.exec(inner.name)?.[1];
-        if (level) headings.push({ level: Number(level), text: clean(textOf(inner)).slice(0, 160), blockId: id });
+        if (level) headings.push({ level: Number(level), text: clean(textOf(inner)).slice(0, 160), blockId: id, field: inner.attribs["data-kern-field"] });
       }, blockId);
       return false;
     });

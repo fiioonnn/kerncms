@@ -1,8 +1,7 @@
 import "server-only";
-import type { Role } from "@/db/schema";
-import type { EntryValues, PageSeo, Redirect } from "@/lib/kern-types";
+import type { BlockData, EntryValues, PageSeo, Redirect } from "@/lib/kern-types";
 import type { ActionResult } from "../action";
-import { deleteEntry, deletePage, discardPage, duplicateEntry, duplicatePage, createPage, saveEntry, saveGlobal, saveRedirects, updatePageSettings } from "../actions/content";
+import { deleteEntry, deletePage, discardPage, duplicateEntry, duplicatePage, createPage, savePage, saveEntry, saveGlobal, saveRedirects, updatePageSettings } from "../actions/content";
 import { resendSubmissionMail, saveFormSettings } from "../actions/forms";
 import { createMediaFolder, deleteMedia, deleteMediaFolder, moveMediaToFolder, renameMediaFolder, saveMediaMeta } from "../actions/media";
 import { saveSeoKeyword } from "../actions/seo";
@@ -33,8 +32,6 @@ import { json, str, ToolError, type Args, type ToolContext, type ToolDef } from 
  * the assistant can never do more than the person could. Platform administration (customers, sites,
  * AI settings, storage keys) is left out on purpose.
  */
-
-const ROLES: Role[] = ["owner", "admin", "editor", "viewer"];
 
 function list(args: Args, key: string): string[] {
   const value = args[key];
@@ -78,9 +75,19 @@ const READ_TOOLS: ToolDef[] = [
     description: "Current site settings (name, live URL, approvals, statistics), the person's role, redirects and the notification/auto-reply settings of each form.",
     schema: schema({}),
     label: () => "Liest die Einstellungen",
-    async run() {
-      const s = await getSettings();
-      return json({ role: s.role, site: { name: s.site.name, liveUrl: s.site.liveUrl, requireApproval: s.site.requireApproval, analyticsEnabled: s.site.analyticsEnabled, analyticsPersonal: s.site.analyticsPersonal }, redirects: s.redirects, formSettings: s.formSettings, mediaStorage: s.media.storage });
+    async run(ctx) {
+      const s = await getSettings("assistant");
+      return json({
+        role: s.role,
+        site: {
+          ...(ctx.permissions.includes("settings.general") && { name: s.site.name, liveUrl: s.site.liveUrl }),
+          ...(ctx.permissions.includes("settings.approval") && { requireApproval: s.site.requireApproval }),
+          ...(ctx.permissions.includes("settings.analytics") && { analyticsEnabled: s.site.analyticsEnabled, analyticsPersonal: s.site.analyticsPersonal }),
+        },
+        redirects: ctx.permissions.includes("settings.redirects") ? s.redirects : undefined,
+        formSettings: ctx.permissions.includes("forms.settings") ? s.formSettings : undefined,
+        mediaStorage: ctx.permissions.includes("storage.settings") ? ctx.site.mediaStorage : undefined,
+      });
     },
   },
   {
@@ -133,6 +140,18 @@ const CHANGE_TOOLS: ToolDef[] = [
     schema: schema({ title: S("Page title"), path: S("URL path, e.g. /angebot (optional, derived from the title)"), copy_from: S("File name of a page whose blocks to copy (optional)") }, ["title"]),
     label: (a) => `Legt die Seite „${String(a.title ?? "")}“ an`,
     run: (ctx, a) => act(ctx, () => createPage({ title: str(a, "title"), path: str(a, "path", false), copyFrom: str(a, "copy_from", false) || undefined }), (d) => `Angelegt: ${json(d)}`),
+  },
+  {
+    name: "save_page_blocks",
+    description: "Replace blocks on an existing page. Read its JSON first and preserve unrelated blocks. Use this tool instead of direct file writes.",
+    schema: schema({ name: S("Page name"), blocks: { type: "array", items: { type: "object" } } }, ["name", "blocks"]),
+    label: () => "Speichert Seiteninhalte",
+    async run(ctx, a) {
+      const name = str(a, "name");
+      if (!Array.isArray(a.blocks)) throw new ToolError("Blöcke fehlen.");
+      const page = await readPage(ctx.dir, ctx.config, name);
+      return act(ctx, () => savePage(name, { ...page, blocks: a.blocks as BlockData[] }), () => "Seite gespeichert.");
+    },
   },
   {
     name: "update_page_settings",
@@ -330,7 +349,7 @@ const CHANGE_TOOLS: ToolDef[] = [
     label: (a) => `Ändert die Einstellungen des Formulars ${String(a.form ?? "")}`,
     async run(ctx, a) {
       const form = str(a, "form");
-      const current = (await getSettings()).formSettings[form];
+      const current = (await getSettings("forms")).formSettings?.[form];
       if (!current) throw new ToolError(`Das Formular ${form} gibt es nicht.`);
       return act(
         ctx,
@@ -438,25 +457,25 @@ const CHANGE_TOOLS: ToolDef[] = [
   // Team
   {
     name: "team",
-    description: "Invites someone by email, revokes an invitation, changes a member's role or removes a member (ids from get_team). Roles: owner, admin, editor, viewer. Admins and up (only owners may hand out owner). Ask the person first.",
+    description: "Invites someone by email, revokes an invitation, changes a member's role or removes a member (ids from get_team). Use owner, admin, editor, viewer or the id of a custom role from get_team. Only owners may hand out owner. Ask the person first.",
     schema: schema(
-      { action: { type: "string", enum: ["invite", "revoke_invite", "change_role", "remove"] }, email: S("Email (invite)"), role: { type: "string", enum: ROLES }, user_id: S("User id (change_role, remove)"), invite_id: S("Invite id (revoke_invite)") },
+      { action: { type: "string", enum: ["invite", "revoke_invite", "change_role", "remove"] }, name: S("Full name (required for invite)"), email: S("Email (invite)"), role: S("Built-in role or custom role id"), user_id: S("User id (change_role, remove)"), invite_id: S("Invite id (revoke_invite)") },
       ["action"],
     ),
     label: (a) => ({ invite: `Lädt ${String(a.email ?? "")} ein`, revoke_invite: "Zieht eine Einladung zurück", change_role: "Ändert eine Rolle", remove: "Entfernt ein Teammitglied" })[String(a.action)] ?? "Ändert das Team",
     run(ctx, a) {
-      const role = ROLES.find((r) => r === a.role);
+      const role = str(a, "role", false);
       switch (a.action) {
         case "invite":
           if (!role) throw new ToolError("role fehlt.");
-          return act(ctx, () => inviteMember({ email: str(a, "email"), role }), () => "Einladung verschickt.");
+          return act(ctx, () => inviteMember({ siteId: ctx.siteId, name: str(a, "name"), email: str(a, "email"), role }), () => "Einladung verschickt.");
         case "revoke_invite":
-          return act(ctx, () => revokeInvite(str(a, "invite_id")), () => "Einladung zurückgezogen.");
+          return act(ctx, () => revokeInvite(ctx.siteId, str(a, "invite_id")), () => "Einladung zurückgezogen.");
         case "change_role":
           if (!role) throw new ToolError("role fehlt.");
-          return act(ctx, () => changeRole(str(a, "user_id"), role), () => "Rolle geändert.");
+          return act(ctx, () => changeRole(ctx.siteId, str(a, "user_id"), role), () => "Rolle geändert.");
         case "remove":
-          return act(ctx, () => removeMember(str(a, "user_id")), () => "Entfernt.");
+          return act(ctx, () => removeMember(ctx.siteId, str(a, "user_id")), () => "Entfernt.");
         default:
           throw new ToolError("Unbekannte action.");
       }

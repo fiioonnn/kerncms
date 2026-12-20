@@ -20,9 +20,9 @@ const roles = [
   { label: "Nur lesen", value: "viewer" },
 ];
 
-export function NewPageDialog({ trigger }: { trigger?: React.ReactNode } = {}) {
+export function NewPageDialog({ trigger, onCreated }: { trigger?: React.ReactNode; onCreated?: (name: string) => void } = {}) {
   const { pages } = useKern();
-  const canEdit = useCan("editor");
+  const canEdit = useCan("pages.create");
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -64,6 +64,7 @@ export function NewPageDialog({ trigger }: { trigger?: React.ReactNode } = {}) {
       toast.success("Seite angelegt", { description: `${result.data.path} liegt jetzt im Entwurf.` });
       setOpen(false);
       reset();
+      if (onCreated) return onCreated(result.data.name);
       router.push(`/editor?page=${encodeURIComponent(result.data.name)}`);
     });
   }

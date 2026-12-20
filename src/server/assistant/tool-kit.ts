@@ -1,4 +1,5 @@
 import "server-only";
+import type { Permission } from "@/lib/permissions";
 import type { Role, Site } from "@/db/schema";
 import type { KernConfig } from "@/lib/kern-types";
 
@@ -7,12 +8,14 @@ import type { KernConfig } from "@/lib/kern-types";
 export class ToolError extends Error {}
 
 export type ToolContext = {
+  userId: string;
   siteId: string;
   dir: string;
   site: Site;
   config: KernConfig;
   /** The signed-in person's role on the site; data tools check it like the matching CMS pages. */
   role: Role;
+  permissions: Permission[];
   /** Repo-relative paths the run wrote or deleted; committed when the run ends. */
   touched: Set<string>;
   /** Saves the run's file edits to the draft now (before CMS actions such as publish, which work on saved state). */

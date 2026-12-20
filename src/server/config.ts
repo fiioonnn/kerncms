@@ -1,4 +1,5 @@
 import "server-only";
+import { addCompanyFields } from "@/lib/company-fields";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
@@ -139,6 +140,8 @@ export function parseConfig(source: string): KernConfig {
     };
   });
 
+  addCompanyFields(globals);
+
   const forms = section(raw.forms, "forms", (key, v): FormDef => ({
     key,
     label: str(v.label, humanize(key)),
@@ -169,6 +172,7 @@ export function parseConfig(source: string): KernConfig {
     pages: { label: str(pages.label, "Seiten"), path: str(pages.path, "src/content/pages") },
     blocks,
     collections,
+    globalVariables: raw.globalVariables === true,
     globals,
     forms,
     redirects: raw.redirects ? str(raw.redirects) : null,

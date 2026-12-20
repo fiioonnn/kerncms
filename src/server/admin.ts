@@ -1,7 +1,7 @@
 import "server-only";
 import { and, count, desc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { customers, deploys, formSubmissions, memberships, pageViews, sessions, sites, users } from "@/db/schema";
+import { customers, deploys, formSubmissions, memberships, pageViews, sessions, siteRoles, sites, users } from "@/db/schema";
 import { requireAdmin } from "./auth";
 import { getGithubApp, listInstallations } from "./github";
 import { getPreview } from "./preview";
@@ -83,9 +83,10 @@ export async function adminCustomer(id: string) {
   const own = await db.select().from(sites).where(eq(sites.customerId, id)).orderBy(sites.name);
   const people = own.length
     ? await db
-        .select({ id: users.id, name: users.name, email: users.email, role: memberships.role, siteId: memberships.siteId })
+        .select({ id: users.id, name: users.name, email: users.email, customName: siteRoles.name, role: memberships.role, siteId: memberships.siteId })
         .from(memberships)
         .innerJoin(users, eq(users.id, memberships.userId))
+        .leftJoin(siteRoles, and(eq(siteRoles.siteId, memberships.siteId), eq(siteRoles.id, memberships.customRoleId)))
         .where(inArray(memberships.siteId, own.map((s) => s.id)))
     : [];
   const deploysBySite = await lastDeploys(own.map((s) => s.id));
@@ -152,9 +153,10 @@ export async function adminUsers() {
   const [rows, roles, lastSeen] = await Promise.all([
     db.select().from(users).orderBy(users.name),
     db
-      .select({ userId: memberships.userId, role: memberships.role, site: sites.name, siteId: sites.id })
+      .select({ userId: memberships.userId, customName: siteRoles.name, role: memberships.role, site: sites.name, siteId: sites.id })
       .from(memberships)
-      .innerJoin(sites, eq(sites.id, memberships.siteId)),
+      .innerJoin(sites, eq(sites.id, memberships.siteId))
+      .leftJoin(siteRoles, and(eq(siteRoles.siteId, memberships.siteId), eq(siteRoles.id, memberships.customRoleId))),
     db.select({ userId: sessions.userId, last: max(sessions.createdAt) }).from(sessions).groupBy(sessions.userId),
   ]);
   return rows.map((u) => ({
@@ -162,10 +164,11 @@ export async function adminUsers() {
     name: u.name,
     email: u.email,
     isAdmin: u.isAdmin,
+    pluginAccess: u.pluginAccess,
     disabled: u.disabled,
     createdAt: u.createdAt.toISOString(),
     lastLogin: lastSeen.find((l) => l.userId === u.id)?.last?.toISOString() ?? null,
-    sites: roles.filter((r) => r.userId === u.id).map((r) => ({ id: r.siteId, name: r.site, role: r.role })),
+    sites: roles.filter((r) => r.userId === u.id).map((r) => ({ id: r.siteId, name: r.site, role: r.role, customName: r.customName })),
   }));
 }
 

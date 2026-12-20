@@ -38,7 +38,7 @@ type Site = {
   liveUrl: string | null;
   lastDeploy: { status: string; createdAt: string; message: string } | null;
 };
-type Person = { id: string; name: string; email: string; role: RoleName; siteId: string; site: string };
+type Person = { id: string; name: string; email: string; role: RoleName; customName: string | null; siteId: string; site: string };
 
 export function CustomerDetail({ customer, domain, sites, people }: { customer: Customer; domain: DomainState; sites: Site[]; people: Person[] }) {
   const router = useRouter();
@@ -163,7 +163,7 @@ export function CustomerDetail({ customer, domain, sites, people }: { customer: 
                         </Td>
                         <Td className="hidden md:table-cell">{p.site}</Td>
                         <Td>
-                          <Badge tone={p.role === "owner" || p.role === "admin" ? "accent" : "neutral"}>{roleLabels[p.role]}</Badge>
+                          <Badge tone={p.role === "owner" || p.role === "admin" ? "accent" : "neutral"}>{p.customName ?? roleLabels[p.role]}</Badge>
                         </Td>
                       </tr>
                     ))}

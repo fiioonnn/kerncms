@@ -1,3 +1,4 @@
+import { WebsiteTrail } from "@/components/layout/website-trail";
 import Link from "next/link";
 import { LayoutPanelTop } from "lucide-react";
 import { NewPageDialog } from "@/components/actions/create-dialogs";
@@ -5,7 +6,7 @@ import { formatChange } from "@/components/collections/format";
 import { StatusBadge } from "@/components/collections/status-badge";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageRowActions } from "@/components/pages/page-row-actions";
-import { Card, PageHeader, Table, Td, Th } from "@/components/ui/display";
+import { Card, Table, Td, Th } from "@/components/ui/display";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getPage, getPages } from "@/server/queries";
 
@@ -19,11 +20,8 @@ export default async function PagesPage() {
 
   return (
     <PageContainer>
-      <PageHeader
-        title="Seiten"
-        description="Alle Seiten deiner Website. Klicke auf eine Seite, um sie visuell zu bearbeiten."
-        actions={<NewPageDialog />}
-      />
+      <WebsiteTrail label="Seiten" />
+      <div className="mb-5 flex justify-end empty:hidden"><NewPageDialog /></div>
 
       <Card>
         {pages.length === 0 ? (
@@ -43,15 +41,15 @@ export default async function PagesPage() {
                   <Th className="hidden w-28 @5xl:table-cell">Blöcke</Th>
                   <Th className="hidden w-36 @lg:table-cell">Status</Th>
                   <Th className="hidden w-48 whitespace-nowrap @4xl:table-cell">Zuletzt geändert</Th>
-                  <Th className="w-32 @3xl:w-64" aria-label="Aktionen" />
+                  <Th className="w-24" aria-label="Aktionen" />
                 </tr>
               </thead>
               <tbody>
                 {pages.map((page, i) => (
-                  <tr key={page.name} className="transition-colors hover:bg-subtle/50">
+                  <tr key={page.name} className="relative transition-colors hover:bg-subtle/50">
                     <Td className="py-3">
                       <span className="flex min-w-0 flex-col gap-0.5">
-                        <Link href={editorHref(page.name)} className="truncate text-base font-medium hover:text-accent">
+                        <Link href={editorHref(page.name)} className="truncate text-base font-medium after:absolute after:inset-0 hover:text-accent">
                           {page.title}
                         </Link>
                         <span className="flex min-w-0 items-center gap-2 @2xl:hidden">
@@ -73,7 +71,7 @@ export default async function PagesPage() {
                         {page.updatedBy && <span className="text-sm text-muted">{page.updatedBy}</span>}
                       </span>
                     </Td>
-                    <Td className="text-right">
+                    <Td className="text-right [&_a]:relative [&_button]:relative">
                       <PageRowActions
                         page={{
                           name: page.name,

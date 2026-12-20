@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { useState, useTransition } from "react";
 import { Check, Copy, Globe, Loader2, Mail, RefreshCw, Trash2 } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
@@ -192,9 +193,11 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     <div className="flex items-center gap-3 py-1.5 pr-1.5 pl-4">
       <dt className="w-10 shrink-0 text-xs text-muted">{label}</dt>
       <dd className="min-w-0 flex-1 font-mono text-[13px] break-all select-all">{value}</dd>
-      <Button variant="ghost" size="icon" onClick={copy} aria-label={`${label} kopieren`} className={cn("size-9 shrink-0", copied && "text-success")}>
-        {copied ? <Check /> : <Copy />}
-      </Button>
+      <Tooltip label={`${label} kopieren`}>
+        <Button variant="ghost" size="icon" onClick={copy} aria-label={`${label} kopieren`} className={cn("size-9 shrink-0", copied && "text-success")}>
+          {copied ? <Check /> : <Copy />}
+        </Button>
+      </Tooltip>
     </div>
   );
 }

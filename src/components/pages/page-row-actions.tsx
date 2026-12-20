@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { CopyPlus, ExternalLink, History, Link2, MoreHorizontal, Pencil, Settings2, Trash2 } from "lucide-react";
+import { CopyPlus, ExternalLink, History, Link2, EllipsisVertical, Pencil, Settings2, Trash2 } from "lucide-react";
 import { useCan, useKern } from "@/components/kern/kern-provider";
 import { buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -23,7 +23,10 @@ export function liveUrlFor(liveUrl: string | null, path: string) {
 
 export function PageRowActions({ page }: { page: PageRowData }) {
   const { site } = useKern();
-  const canEdit = useCan("editor");
+  const canEdit = useCan("pages.edit");
+  const canSettings = useCan("pages.settings");
+  const canCreate = useCan("pages.create");
+  const canDelete = useCan("pages.delete");
   const router = useRouter();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -52,24 +55,6 @@ export function PageRowActions({ page }: { page: PageRowData }) {
 
   return (
     <div className="flex items-center justify-end gap-1">
-      {canEdit && (
-        // The title links to the editor too, so narrow tables drop this button (container query from the table).
-        <Link href={editorHref} className={buttonStyles({ variant: "secondary", size: "sm", className: "hidden @3xl:inline-flex" })}>
-          Bearbeiten
-        </Link>
-      )}
-      {canEdit && (
-        <Tooltip label="Einstellungen">
-          <button
-            type="button"
-            aria-label={`Einstellungen für ${page.title}`}
-            onClick={() => setSettingsOpen(true)}
-            className={buttonStyles({ variant: "ghost", size: "icon" })}
-          >
-            <Settings2 />
-          </button>
-        </Tooltip>
-      )}
       <Menu>
         <Tooltip label="Weitere Aktionen">
           <MenuTrigger
@@ -77,7 +62,7 @@ export function PageRowActions({ page }: { page: PageRowData }) {
             disabled={pending}
             className={buttonStyles({ variant: "ghost", size: "icon", className: "data-popup-open:bg-subtle" })}
           >
-            <MoreHorizontal />
+            <EllipsisVertical />
           </MenuTrigger>
         </Tooltip>
         <MenuContent>
@@ -86,16 +71,20 @@ export function PageRowActions({ page }: { page: PageRowData }) {
               <MenuItem icon={Pencil} render={<Link href={editorHref} />}>
                 Bearbeiten
               </MenuItem>
+            </>
+          )}
+          {canSettings && (
+            <>
               <MenuItem icon={Settings2} onClick={() => setSettingsOpen(true)}>
                 Einstellungen und SEO
               </MenuItem>
             </>
           )}
-          <MenuItem icon={History} render={<Link href={`/history?file=${encodeURIComponent(page.file)}`} />}>
+          <MenuItem icon={History} render={<Link href={`/website?tab=history&file=${encodeURIComponent(page.file)}`} />}>
             Verlauf
           </MenuItem>
           <MenuSeparator />
-          {canEdit && (
+          {canCreate && (
             <MenuItem icon={CopyPlus} onClick={duplicate}>
               Duplizieren
             </MenuItem>
@@ -114,7 +103,7 @@ export function PageRowActions({ page }: { page: PageRowData }) {
               Live ansehen
             </MenuItem>
           )}
-          {canEdit && !isHome && (
+          {canDelete && !isHome && (
             <>
               <MenuSeparator />
               <MenuItem icon={Trash2} danger onClick={() => setDeleteOpen(true)}>
@@ -125,7 +114,7 @@ export function PageRowActions({ page }: { page: PageRowData }) {
         </MenuContent>
       </Menu>
 
-      {canEdit && <PageSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} page={page} />}
+      {canSettings && <PageSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} page={page} />}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

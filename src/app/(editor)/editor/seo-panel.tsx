@@ -18,10 +18,11 @@ import {
   RotateCw,
   Search,
 } from "lucide-react";
+import { revealField } from "@/components/kern/reveal-field";
 import { PageSpeedView, PositionsView } from "@/components/seo/google-views";
-import { Button, buttonStyles } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Description, Field, Input, Label } from "@/components/ui/field";
-import { Popover, PopoverContent, PopoverTrigger, Tooltip } from "@/components/ui/overlay";
+import { Tooltip } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
 import {
   scoreSeo,
@@ -157,20 +158,19 @@ const toneStroke: Record<SeoStatus, string> = {
   problem: "stroke-danger",
 };
 
-function ScoreRing({ score, small }: { score: number; small?: boolean }) {
+function ScoreRing({ score }: { score: number }) {
   const tone = scoreTone(score);
   const r = 20;
   const c = 2 * Math.PI * r;
   return (
-    <div className={cn("relative shrink-0", small ? "size-8" : "size-12")}>
-      {/* size-full! beats the button's [&_svg]:size-5 when the ring sits inside the top bar button. */}
+    <div className="relative size-12 shrink-0">
       <svg viewBox="0 0 48 48" className="size-full! -rotate-90">
         <circle
           cx="24"
           cy="24"
           r={r}
           fill="none"
-          strokeWidth={small ? 5 : 4.5}
+          strokeWidth={4.5}
           className="stroke-subtle"
         />
         <circle
@@ -178,7 +178,7 @@ function ScoreRing({ score, small }: { score: number; small?: boolean }) {
           cy="24"
           r={r}
           fill="none"
-          strokeWidth={small ? 5 : 4.5}
+          strokeWidth={4.5}
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c * (1 - score / 100)}
@@ -188,7 +188,7 @@ function ScoreRing({ score, small }: { score: number; small?: boolean }) {
           )}
         />
       </svg>
-      <span className={cn("absolute inset-0 flex items-center justify-center font-semibold tabular-nums", small ? (score >= 100 ? "text-[10px]" : "text-xs") : "text-[15px]")}>
+      <span className="absolute inset-0 flex items-center justify-center text-[15px] font-semibold tabular-nums">
         {score}
       </span>
     </div>
@@ -484,7 +484,11 @@ export function SeoPanel({
   }, [report]);
 
   const target = (t: SeoTarget) => {
-    if (t.kind === "keyword") keywordRef.current?.focus();
+    if (t.kind === "keyword") {
+      const input = keywordRef.current;
+      input?.focus({ preventScroll: true });
+      if (input?.parentElement?.parentElement) revealField(input.parentElement.parentElement);
+    }
     else onTarget(t);
   };
 
@@ -611,54 +615,5 @@ export function SeoPanel({
       <PositionSection keyword={seo.keyword} />
       <SpeedSection name={name} />
     </div>
-  );
-}
-
-/** SEO in the editor's top bar: the score as a ring, the full rating in a popover. */
-export function SeoButton({
-  seo,
-  name,
-  canEdit,
-  onTarget,
-}: {
-  seo: SeoState;
-  name: string;
-  canEdit: boolean;
-  onTarget: (target: SeoTarget) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const score = seo.report?.score;
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip label="SEO-Bewertung">
-        <PopoverTrigger
-          aria-label={score === undefined ? "SEO-Bewertung" : `SEO-Bewertung: ${score} von 100`}
-          className={buttonStyles({
-            variant: "ghost",
-            className: cn("gap-2 px-2 sm:pr-3", open && "bg-subtle"),
-          })}
-        >
-          {score !== undefined ? (
-            <ScoreRing score={score} small />
-          ) : (
-            <span className="flex size-8 items-center justify-center">
-              <Loader2 className="size-4 animate-spin text-muted" />
-            </span>
-          )}
-          <span className="text-sm font-medium max-sm:hidden">SEO</span>
-        </PopoverTrigger>
-      </Tooltip>
-      <PopoverContent className="flex max-h-[min(44rem,calc(100dvh-5.5rem))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col">
-        <SeoPanel
-          seo={seo}
-          name={name}
-          canEdit={canEdit}
-          onTarget={(target) => {
-            setOpen(false);
-            onTarget(target);
-          }}
-        />
-      </PopoverContent>
-    </Popover>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { useId, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -8,6 +9,7 @@ import { cn } from "@/lib/utils";
 export function TagInput({
   label,
   description,
+  placeholder,
   defaultValue = [],
   suggestions = [],
   onValueChange,
@@ -15,6 +17,7 @@ export function TagInput({
 }: {
   label?: string;
   description?: string;
+  placeholder?: string;
   defaultValue?: string[];
   suggestions?: string[];
   onValueChange?: (tags: string[]) => void;
@@ -91,18 +94,21 @@ export function TagInput({
               className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-lg bg-accent-soft pr-1 pl-2.5 text-sm font-medium whitespace-nowrap text-accent"
             >
               <span className="truncate">{tag}</span>
-              <button
-                type="button"
-                aria-label={`„${tag}“ entfernen`}
-                onClick={() => update(tags.filter((t) => t !== tag))}
-                className="flex size-5 shrink-0 items-center justify-center rounded-md transition-colors outline-none hover:bg-accent/15 focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <X className="size-3.5" strokeWidth={2} />
-              </button>
+              <Tooltip label={`„${tag}“ entfernen`}>
+                <button
+                  type="button"
+                  aria-label={`„${tag}“ entfernen`}
+                  onClick={() => update(tags.filter((t) => t !== tag))}
+                  className="flex size-5 shrink-0 items-center justify-center rounded-md transition-colors outline-none hover:bg-accent/15 focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <X className="size-3.5" strokeWidth={2} />
+                </button>
+              </Tooltip>
             </span>
           ))}
           <input
             id={id}
+            placeholder={placeholder}
             value={query}
             role="combobox"
             aria-expanded={open}

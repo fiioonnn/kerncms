@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { useRef } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
@@ -41,7 +42,7 @@ export function DialogContent({
   initialFocus,
   className,
 }: {
-  title: string;
+  title: React.ReactNode;
   description?: string;
   children?: React.ReactNode;
   footer?: React.ReactNode;
@@ -76,12 +77,14 @@ export function DialogContent({
               <BaseDialog.Description className="text-[15px] text-muted">{description}</BaseDialog.Description>
             )}
           </div>
-          <BaseDialog.Close
-            aria-label="Schließen"
-            className={buttonStyles({ variant: "ghost", size: "icon", className: "-mt-1 -mr-3 size-10" })}
-          >
-            <X strokeWidth={1.75} aria-hidden />
-          </BaseDialog.Close>
+          <Tooltip label="Schließen">
+            <BaseDialog.Close
+              aria-label="Schließen"
+              className={buttonStyles({ variant: "ghost", size: "icon", className: "-mt-1 -mr-3 size-10" })}
+            >
+              <X strokeWidth={1.75} aria-hidden />
+            </BaseDialog.Close>
+          </Tooltip>
         </div>
         {children && (
           <div ref={bodyRef} className="overflow-y-auto px-6 py-5">

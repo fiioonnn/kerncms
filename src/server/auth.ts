@@ -44,19 +44,23 @@ export async function destroySession() {
   jar.delete(SESSION_COOKIE);
 }
 
-export type SessionUser = Pick<User, "id" | "email" | "name" | "preferences" | "isAdmin">;
+export type SessionUser = Pick<User, "id" | "email" | "name" | "preferences" | "isAdmin"> & { isSuperAdmin: boolean; canManagePlugins: boolean };
 
 /** The signed-in user, or null. Cached per request. */
 export const getUser = cache(async (): Promise<SessionUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const [row] = await db
-    .select({ id: users.id, email: users.email, name: users.name, preferences: users.preferences, isAdmin: users.isAdmin })
+    .select({ id: users.id, email: users.email, name: users.name, preferences: users.preferences, isAdmin: users.isAdmin, bootstrapAdmin: users.bootstrapAdmin, pluginAccess: users.pluginAccess })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.id, hashToken(token)), gt(sessions.expiresAt, new Date()), eq(users.disabled, false)))
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  const { bootstrapAdmin, pluginAccess, ...user } = row;
+  const root = adminEmail();
+  const isSuperAdmin = user.isAdmin && (root ? user.email.toLowerCase() === root : bootstrapAdmin);
+  return { ...user, isSuperAdmin, canManagePlugins: isSuperAdmin || pluginAccess };
 });
 
 export async function requireUser() {

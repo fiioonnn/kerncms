@@ -27,6 +27,7 @@ export default async function GithubPage({ searchParams }: PageProps<"/admin/git
   const [params, github, h] = await Promise.all([searchParams, adminGithub(), headers()]);
   const base = github.publicUrl ?? `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost"}`;
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(base);
+  const webhookUrl = local ? undefined : `${base.replace(/\/+$/, "")}/api/webhook/github`;
   const installUrl = github.app ? `https://github.com/apps/${github.app.slug}/installations/new` : null;
   const error = typeof params.error === "string" ? (errors[params.error] ?? "Bei der Einrichtung ist etwas schiefgelaufen. Bitte versuche es noch einmal.") : null;
 
@@ -93,7 +94,7 @@ export default async function GithubPage({ searchParams }: PageProps<"/admin/git
                     <Fact label="Eigentümer" value={github.app.owner ?? "Unbekannt"} />
                   </dl>
                   <div className="flex flex-wrap gap-3 border-t border-border pt-5">
-                    <ResetupButton />
+                    <ResetupButton webhookUrl={webhookUrl} />
                     <DisconnectButton />
                   </div>
                 </CardContent>
@@ -162,7 +163,7 @@ export default async function GithubPage({ searchParams }: PageProps<"/admin/git
               </Card>
             </div>
           ) : (
-            <SetupSteps />
+            <SetupSteps webhookUrl={webhookUrl} />
           )}
 
           <Permissions />
@@ -172,21 +173,18 @@ export default async function GithubPage({ searchParams }: PageProps<"/admin/git
   );
 }
 
-function SetupSteps() {
+function SetupSteps({ webhookUrl }: { webhookUrl?: string }) {
   return (
     <Card>
       <CardHeader title="GitHub einrichten" description="Einmalig für diese kerncms-Installation. Dauert etwa zwei Minuten." />
       <CardContent>
         <ol className="flex flex-col">
-          <Step n={1} title="App anlegen" active>
-            <p className="text-[15px] text-muted">
-              kerncms schickt dich zu GitHub, wo die App mit den passenden Rechten vorbereitet ist. Du bestätigst dort nur noch und kommst automatisch zurück.
-            </p>
-            <AppSetupForm />
+          <Step n={1} title="GitHub-App auswählen" active>
+            <AppSetupForm webhookUrl={webhookUrl} />
           </Step>
-          <Step n={2} title="Auf dem Konto installieren">
+          <Step n={2} title="Zugriff auf Repositories prüfen">
             <p className="text-[15px] text-muted">
-              Danach installierst du die App auf deinem GitHub-Konto oder der Organisation und wählst die Repositories der Kunden-Websites aus.
+              Falls die App noch nicht installiert ist, installiere sie auf deinem GitHub-Konto oder deiner Organisation. Wähle die Repositories der Kunden-Websites aus.
             </p>
           </Step>
           <Step n={3} title="Fertig" last>

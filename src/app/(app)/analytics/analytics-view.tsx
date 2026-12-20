@@ -2,7 +2,6 @@ import Link from "next/link";
 import {
   ArrowDownRight,
   ArrowUpRight,
-  ChartLine,
   Clock,
   FileText,
   Layers,
@@ -15,15 +14,14 @@ import {
   UserSearch,
   type LucideIcon,
 } from "lucide-react";
-import { PageContainer } from "@/components/layout/page-container";
+import { VisitorsChart } from "@/components/charts/visitors-chart";
 import { buttonStyles } from "@/components/ui/button";
-import { Card, PageHeader } from "@/components/ui/display";
+import { Card } from "@/components/ui/display";
 import { formatDuration, numberFormat } from "@/lib/admin-format";
 import { cn } from "@/lib/utils";
 import type { AnalyticsSummary, Period } from "@/server/analytics";
 import { BreakdownCard } from "./breakdown-card";
 import { OverviewCard } from "./overview-card";
-import { RangeControl } from "./range-control";
 
 const deviceLabels: Record<string, string> = { desktop: "Computer", mobile: "Smartphone", tablet: "Tablet" };
 const regionNames = new Intl.DisplayNames(["de"], { type: "region" });
@@ -204,10 +202,7 @@ function Highlights({ a, pageLabel, hourly }: { a: AnalyticsSummary; pageLabel: 
       : `der Besuche enden nach einer Seite (${a.bounceRateChange > 0 ? "+" : "−"}${Math.abs(a.bounceRateChange).toLocaleString("de-DE")} Punkte).`;
 
   return (
-    <section className="mt-5" aria-labelledby="highlights-title">
-      <h2 id="highlights-title" className="mb-3 text-base font-semibold">
-        Auf einen Blick
-      </h2>
+    <section className="mt-4" aria-label="Auf einen Blick">
       <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-border bg-border shadow-card sm:grid-cols-2 lg:grid-cols-3">
         <Highlight
           icon={FileText}
@@ -242,144 +237,96 @@ function Highlights({ a, pageLabel, hourly }: { a: AnalyticsSummary; pageLabel: 
   );
 }
 
-/* ---------- Page ---------- */
-
-export function AnalyticsView({
-  a,
-  period,
-  enabled,
-  canManage,
-  siteKey,
-  titles,
-  google,
-}: {
-  a: AnalyticsSummary;
-  period: Period;
-  enabled: boolean;
-  canManage: boolean;
-  siteKey: string;
-  /** Page path → page title, so customers see "Kontakt" instead of "/kontakt". */
-  titles: Map<string, string>;
-  /** Google cards (PageSpeed, Maps position); they stream in on their own. */
-  google?: React.ReactNode;
-}) {
-  const pageLabel = (path: string) => titles.get(path) ?? path;
-  const t = periodTexts(period);
-  const empty = a.views === 0;
-  const peak = peakSummary(a.peaks);
-  const otherClicks = a.events.filter((e) => e.kind === "download" || e.kind === "outbound");
-
+export function VisitorOverview({ a, enabled, canManage }: { a: AnalyticsSummary; enabled: boolean; canManage: boolean }) {
+  const t = periodTexts(a.period);
   return (
-    <PageContainer>
-      <PageHeader
-        title="Statistiken"
-        description="Wie viele Menschen deine Website besuchen und was sie dort tun."
-        actions={
-          <div className="flex flex-wrap items-center gap-3">
-            {a.live > 0 && (
-              <span className="flex items-center gap-2 text-sm text-muted" title="Besucher der letzten 5 Minuten">
-                <span className="relative flex size-2.5">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
-                  <span className="relative inline-flex size-2.5 rounded-full bg-success" />
-                </span>
-                {a.live === 1 ? "1 Besucher gerade online" : `${numberFormat.format(a.live)} Besucher gerade online`}
-              </span>
-            )}
-            <RangeControl period={period} />
-          </div>
-        }
-      />
-
-      {!enabled && (
-        <Card className="mb-5 flex flex-wrap items-center gap-4 border-warning/40 px-5 py-4">
-          <span className="min-w-0 flex-1 text-[15px]">Die Statistik ist ausgeschaltet. Neue Besuche werden nicht gezählt.</span>
+    <OverviewCard
+      live={a.live}
+      period={a.period}
+      notice={!enabled && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning">
+          Neue Besuche werden derzeit nicht gezählt.
           {canManage && (
-            <Link href="/settings" className={buttonStyles({ variant: "secondary", size: "sm" })}>
+            <Link href="/settings?tab=general#publishing" className={buttonStyles({ variant: "secondary", size: "sm" })}>
               Einschalten
             </Link>
           )}
-        </Card>
+        </div>
       )}
+      empty={a.views === 0 && enabled}
+      metrics={[
+        {
+          key: "visitors",
+          label: "Besucher",
+          value: numberFormat.format(a.visitors),
+          note: <Trend value={a.visitorsChange} title={t.compare} />,
+          help: "Verschiedene Personen, die deine Website geöffnet haben",
+          data: a.series.map((d) => ({ date: d.day, value: d.visitors, previous: d.previous.visitors })),
+          unit: "Besucher",
+          chartLabel: `Besucher ${t.per}`,
+        },
+        {
+          key: "views",
+          label: "Seitenaufrufe",
+          value: numberFormat.format(a.views),
+          note: <Trend value={a.viewsChange} title={t.compare} />,
+          help: "Wie oft Seiten insgesamt geöffnet wurden",
+          data: a.series.map((d) => ({ date: d.day, value: d.views, previous: d.previous.views })),
+          unit: "Aufrufe",
+          chartLabel: `Seitenaufrufe ${t.per}`,
+        },
+        {
+          key: "contacts",
+          label: "Anfragen",
+          value: numberFormat.format(a.contacts),
+          note: <Trend value={a.contactsChange} title={t.compare} />,
+          help: "Besuche, bei denen jemand ein Formular geschickt, angerufen oder eine E-Mail geschrieben hat",
+          data: a.series.map((d) => ({ date: d.day, value: d.contacts, previous: d.previous.contacts })),
+          unit: "Anfragen",
+          chartLabel: `Anfragen ${t.per}`,
+        },
+      ]}
+      previousLabel={t.previous}
+    />
 
-      {empty ? (
-        <Card className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <span className="flex size-12 items-center justify-center rounded-xl bg-subtle text-muted">
-            <ChartLine className="size-6" strokeWidth={1.75} />
-          </span>
-          <h2 className="text-lg font-semibold">Noch keine Besuche {t.span}</h2>
-          <p className="max-w-md text-[15px] text-muted">
-            Sobald jemand deine Website öffnet, erscheinen hier die Zahlen. Das dauert nach dem Veröffentlichen meist nur wenige
-            Minuten.
-          </p>
-          <p className="max-w-md text-sm text-muted">
-            Für Entwickler: Die Website meldet Aufrufe an{" "}
-            <code className="font-mono text-xs break-all">POST /api/public/{siteKey}/collect</code>.
-          </p>
-        </Card>
-      ) : (
+  );
+}
+
+export function VisitorDetails({ a, titles, canManage }: {
+  a: AnalyticsSummary;
+  titles: Map<string, string>;
+  canManage: boolean;
+}) {
+  const pageLabel = (path: string) => titles.get(path) ?? path;
+  const t = periodTexts(a.period);
+  const peak = peakSummary(a.peaks);
+  const otherClicks = a.events.filter((e) => e.kind === "download" || e.kind === "outbound");
+  return (
+    <section className="mt-8">
+      {a.views > 0 && (
         <>
-          {/* Overview: the four numbers that matter; the picked one drives the chart */}
-          <OverviewCard
-            metrics={[
-              {
-                key: "visitors",
-                label: "Besucher",
-                value: numberFormat.format(a.visitors),
-                note: <Trend value={a.visitorsChange} title={t.compare} />,
-                help: "Verschiedene Personen, die deine Website geöffnet haben",
-                data: a.series.map((d) => ({ date: d.day, value: d.visitors, previous: d.previous.visitors })),
-                unit: "Besucher",
-                chartLabel: `Besucher ${t.per}`,
-              },
-              {
-                key: "views",
-                label: "Seitenaufrufe",
-                value: numberFormat.format(a.views),
-                note: <Trend value={a.viewsChange} title={t.compare} />,
-                help: "Wie oft Seiten insgesamt geöffnet wurden",
-                data: a.series.map((d) => ({ date: d.day, value: d.views, previous: d.previous.views })),
-                unit: "Aufrufe",
-                chartLabel: `Seitenaufrufe ${t.per}`,
-              },
-              {
-                key: "duration",
-                label: "Verweildauer",
-                value: formatDuration(a.avgDuration),
-                note: <Trend value={a.durationChange} title={t.compare} />,
-                help: "So lange bleibt ein Besuch im Durchschnitt auf der Website",
-                data: a.series.map((d) => ({ date: d.day, value: d.duration, previous: d.previous.duration })),
-                format: "duration",
-                chartLabel: `Durchschnittliche Verweildauer ${t.per}`,
-              },
-              {
-                key: "contacts",
-                label: "Anfragen",
-                value: numberFormat.format(a.contacts),
-                note: (
-                  <>
-                    <Trend value={a.contactsChange} title={t.compare} />
-                    {a.visits > 0 && <span className="text-sm text-muted">{a.contactRate.toLocaleString("de-DE")} % der Besuche</span>}
-                  </>
-                ),
-                help: "Besuche, bei denen jemand ein Formular geschickt, angerufen oder eine E-Mail geschrieben hat",
-                data: a.series.map((d) => ({ date: d.day, value: d.contacts, previous: d.previous.contacts })),
-                unit: "Anfragen",
-                chartLabel: `Anfragen ${t.per}`,
-              },
-            ]}
-            currentLabel={t.current}
-            previousLabel={t.previous}
-          />
-
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold tracking-tight">Besucher im Detail</h2>
+          </div>
+          <details className="mt-4 rounded-2xl border border-border bg-surface shadow-card">
+            <summary className="cursor-pointer px-5 py-4 text-[15px] font-medium">
+              Ø Verweildauer <strong className="mx-2 tabular-nums">{formatDuration(a.avgDuration)}</strong>
+              <Trend value={a.durationChange} title={t.compare} />
+            </summary>
+            <div className="p-5">
+              <VisitorsChart height={150} format="duration" label={`Verweildauer ${t.per}`} previousLabel={t.previous}
+                data={a.series.map((d) => ({ date: d.day, value: d.duration, previous: d.previous.duration }))} />
+            </div>
+          </details>
           <Highlights a={a} pageLabel={pageLabel} hourly={a.hourly} />
 
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
             <BreakdownCard
-              title="Was wird angesehen?"
+              title="Beliebteste Seiten"
               tabs={[{ key: "pages", label: "Seiten", valueLabel: "Aufrufe", items: a.pages.map((p) => ({ label: pageLabel(p.path), value: p.views })) }]}
             />
             <BreakdownCard
-              title="Woher kommen die Besucher?"
+              title="Besucherquellen"
               tabs={[
                 { key: "channels", label: "Überblick", valueLabel: "Besucher", items: a.channels.map((c) => ({ label: c.channel, value: c.visitors })) },
                 {
@@ -400,7 +347,7 @@ export function AnalyticsView({
             {/* Contacts */}
             <Card className="flex flex-col gap-4 px-5 py-4">
               <div className="flex flex-col gap-0.5">
-                <h2 className="text-base font-semibold">Wer hat Kontakt aufgenommen?</h2>
+                <h2 className="text-base font-semibold">Kontaktanfragen</h2>
                 <p className="text-sm text-muted">
                   {a.contacts === 0
                     ? "Noch keine Anfragen im Zeitraum."
@@ -433,7 +380,7 @@ export function AnalyticsView({
             </Card>
 
             <BreakdownCard
-              title="Wer sind die Besucher?"
+              title="Geräte und Herkunft"
               tabs={[
                 {
                   key: "devices",
@@ -451,7 +398,7 @@ export function AnalyticsView({
             {/* Peak times */}
             <Card className={cn("flex flex-col gap-4 px-5 py-4", !a.personal && "lg:col-span-2")}>
               <div className="flex flex-col gap-0.5">
-                <h2 className="text-base font-semibold">Wann ist am meisten los?</h2>
+                <h2 className="text-base font-semibold">Besuchszeiten</h2>
                 <p className="text-sm text-muted">{peak ?? "Noch zu wenig Daten."}</p>
               </div>
               <PeakHeatmap grid={a.peaks} />
@@ -489,21 +436,18 @@ export function AnalyticsView({
           </div>
         </>
       )}
-
-      {google}
-
       {/* Privacy, one line */}
       <p className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
         {a.personal ? <UserSearch className="size-4" /> : <ShieldCheck className="size-4 text-success" />}
         {a.personal
           ? "Ohne Cookies und ohne gespeicherte IP-Adressen. Personenbezogene Statistik ist an: wiederkehrende Besucher werden erkannt."
-          : "Ohne Cookies und ohne gespeicherte IP-Adressen, kein Cookie-Banner nötig."}
+          : "Ohne Cookies und ohne gespeicherte IP-Adressen."}
         {canManage && (
           <Link href="/settings" className="font-medium text-foreground underline-offset-4 hover:underline">
             Einstellungen
           </Link>
         )}
       </p>
-    </PageContainer>
+    </section>
   );
 }

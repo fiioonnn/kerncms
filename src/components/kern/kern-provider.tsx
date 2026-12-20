@@ -1,11 +1,16 @@
 "use client";
 
-import { createContext, use } from "react";
+import { createContext, use, useEffect } from "react";
+import type { Permission } from "@/lib/permissions";
 import type { ContentStatus, KernConfig, RoleName } from "@/lib/kern-types";
 
 export type KernClientData = {
-  user: { id: string; name: string; email: string; isAdmin: boolean };
+  canLeave?: boolean;
+  customRoleId?: string | null;
+  pluginLinks?: { icon: string; id: string; name: string }[];
+  user: { id: string; avatar?: string; name: string; email: string; canManagePlugins: boolean; isAdmin: boolean };
   role: RoleName;
+  permissions: Permission[];
   site: {
     id: string;
     key: string;
@@ -18,7 +23,7 @@ export type KernClientData = {
     publicKey: string;
     githubRepo: string | null;
   };
-  sites: { id: string; name: string; liveUrl: string | null; role: RoleName }[];
+  sites: { customName: string | null; id: string; name: string; liveUrl: string | null; role: RoleName }[];
   config: KernConfig;
   pages: { name: string; title: string; path: string; status: ContentStatus }[];
   /** e.g. "/media/" — stored image values start with this. */
@@ -32,6 +37,19 @@ export type KernClientData = {
 const KernContext = createContext<KernClientData | null>(null);
 
 export function KernProvider({ value, children }: { value: KernClientData; children: React.ReactNode }) {
+  useEffect(() => {
+    function markActive() {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      void fetch("/api/status", { method: "POST", headers: { "x-kern-site": value.site.id } }).catch(() => {});
+    }
+    markActive();
+    const timer = setInterval(markActive, 60_000);
+    window.addEventListener("focus", markActive);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", markActive);
+    };
+  }, [value.site.id]);
   return <KernContext value={value}>{children}</KernContext>;
 }
 
@@ -46,11 +64,8 @@ export function useOptionalKern() {
   return use(KernContext);
 }
 
-const rank = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
-
-export function useCan(min: RoleName) {
-  const kern = useOptionalKern();
-  return kern ? rank[kern.role] >= rank[min] : true;
+export function useCan(permission: Permission) {
+  return useOptionalKern()?.permissions.includes(permission) ?? false;
 }
 
 /** URL the CMS can display an image from, given its stored value (e.g. /media/x.jpg). */

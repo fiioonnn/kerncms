@@ -2,8 +2,8 @@ import { Field as BaseField } from "@base-ui/react/field";
 import { Input as BaseInput } from "@base-ui/react/input";
 import { cn } from "@/lib/utils";
 
-const controlStyles =
-  "w-full rounded-xl border border-border-strong bg-surface px-4 text-[15px] text-foreground transition-colors outline-none placeholder:text-muted hover:border-muted/60 focus:border-accent focus:ring-4 focus:ring-accent/15 disabled:opacity-50";
+export const controlStyles =
+  "w-full rounded-xl border border-border-strong bg-surface px-4 text-[15px] text-foreground transition-colors outline-none placeholder:text-muted hover:border-muted/60 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15 disabled:opacity-50";
 
 export function Field({
   className,

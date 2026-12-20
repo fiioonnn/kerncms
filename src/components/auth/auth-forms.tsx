@@ -1,5 +1,6 @@
 "use client";
 
+import { PasskeyLogin } from "./passkeys";
 import { useEffect, useState, useTransition } from "react";
 import { AlertCircle, ArrowLeft, ArrowRight, Inbox, Loader2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -160,11 +161,12 @@ export function LoginFlow({ next, firstRun: initialFirstRun, mailpitUrl }: { nex
         {sending ? <Loader2 className="animate-spin" /> : <ArrowRight />}
         {sending ? "Code wird gesendet…" : "Code senden"}
       </Button>
+      {!firstRun && <PasskeyLogin next={next} />}
     </form>
   );
 }
 
-export function InviteForm({ token, email, signedIn }: { token: string; email: string; signedIn: boolean }) {
+export function InviteForm({ initialName, token, email, signedIn }: { initialName: string; token: string; email: string; signedIn: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
@@ -189,7 +191,7 @@ export function InviteForm({ token, email, signedIn }: { token: string; email: s
           </Field>
           <Field>
             <Label>Name</Label>
-            <Input name="name" autoComplete="name" required autoFocus />
+            <Input name="name" defaultValue={initialName} autoComplete="name" required autoFocus />
           </Field>
         </>
       )}

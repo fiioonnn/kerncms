@@ -18,7 +18,7 @@ export function PendingCard({ initialCount }: { initialCount: number }) {
         title="Offene Änderungen"
         description={count === 0 ? "Alles ist veröffentlicht" : count === 1 ? "1 Datei noch nicht live" : `${count} Dateien noch nicht live`}
         action={
-          <Link href="/history" className="text-sm font-medium text-accent hover:underline">
+          <Link href="/website?tab=history" className="text-sm font-medium text-accent hover:underline">
             Verlauf
           </Link>
         }
@@ -26,7 +26,7 @@ export function PendingCard({ initialCount }: { initialCount: number }) {
       <CardContent className="flex flex-1 flex-col gap-4">
         {status === null ? <Skeleton className="h-24 w-full rounded-xl" /> : <PendingList files={files} max={5} />}
         {count > 0 && (
-          <div className="mt-auto flex gap-3 pt-2">
+          <div className="mt-auto flex flex-wrap gap-3 pt-2">
             <PublishButton className="flex-1" />
             <DiscardButton />
           </div>

@@ -10,7 +10,7 @@ export const metadata = { title: "KI-Assistent" };
 
 export default async function AssistantPage() {
   const ctx = await getSiteContext();
-  const assistant = await assistantFor(ctx.user, ctx.role);
+  const assistant = await assistantFor(ctx);
   if (!assistant?.standalone) {
     return (
       <PageContainer>

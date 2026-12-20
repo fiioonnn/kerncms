@@ -75,11 +75,13 @@ export function CardContent({ className, ...props }: React.ComponentProps<"div">
 /* ---------- Avatar ---------- */
 
 export function Avatar({
+  src,
   name,
   size = "md",
   className,
 }: {
   name: string;
+  src?: string;
   size?: "sm" | "md" | "lg";
   className?: string;
 }) {
@@ -99,7 +101,7 @@ export function Avatar({
         className,
       )}
     >
-      {initials}
+      {src ? <span className="size-full rounded-full bg-cover bg-center" style={{ backgroundImage: `url("${src}")` }} role="img" aria-label={name} /> : initials}
     </span>
   );
 }

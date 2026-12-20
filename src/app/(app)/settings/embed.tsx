@@ -1,14 +1,40 @@
 "use client";
 
+import { SettingsActions } from "./settings-actions";
+
 import { useState, useTransition } from "react";
-import { CircleAlert, CircleCheck, FileCode2, Globe, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
-import { CopyButton } from "@/components/actions/common";
+import { CircleAlert, CircleCheck, Copy, FileCode2, Globe, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
+import { Tooltip } from "@/components/ui/overlay";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { TagInput } from "@/components/ui/tag-input";
 import { toast } from "@/components/ui/toast";
 import { rotatePublicKey, saveAllowedOrigins, writeConnectionFile } from "@/server/actions/forms";
 import { SettingsRow, SettingsSection } from "./settings-ui";
+
+const fieldButton = "size-8 gap-1.5 rounded-lg text-sm [&_svg]:size-4";
+
+function CopyField({ label, value, children }: { label: string; value: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center rounded-xl border border-border bg-subtle/60 gap-1 pl-3 pr-1.5 focus-within:ring-2 focus-within:ring-accent/30">
+      <input aria-label={label} value={value} readOnly onFocus={event => event.target.select()}
+        className="h-11 min-w-0 flex-1 bg-transparent font-mono text-sm outline-none" />
+      {children}
+      <Tooltip label="Kopieren">
+        <Button aria-label={label + " kopieren"} variant="ghost" size="icon" className={fieldButton} onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            toast.success("In die Zwischenablage kopiert");
+          } catch {
+            toast.error("Kopieren fehlgeschlagen");
+          }
+        }}>
+          <Copy />
+        </Button>
+      </Tooltip>
+    </div>
+  );
+}
 
 /** How the website talks to kerncms: public key for forms/analytics and the domains allowed to use it. */
 export function EmbedSettings({
@@ -36,35 +62,20 @@ export function EmbedSettings({
   const fileState = !file ? "missing" : file.url === expected.url && file.site === expected.site ? "current" : "outdated";
   const [rotating, startRotate] = useTransition();
   const [saving, startSave] = useTransition();
-  const env = `PUBLIC_KERN_URL=${cmsUrl}\nPUBLIC_KERN_SITE=${publicKey}`;
   const dirty = JSON.stringify(origins) !== JSON.stringify(saved);
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection
-        title="Einbindung in die Website"
-        description="Formulare und Statistik der Website senden an kerncms. Dafür braucht die Website diese Adresse und den Schlüssel."
-      >
+      <SettingsSection title="Einbindung und Domains">
         <SettingsRow
+          id="connection"
           icon={FileCode2}
-          label="In der Website"
-          description="kerncms schreibt Adresse und Schlüssel in die Datei kern.public.json im Repository. Die Website liest sie beim Bauen, ohne .env oder Build-Variablen."
+          label="Verbindung"
+          description="Für Formulare und Besucherstatistik."
         >
-          <div className="flex flex-col items-start gap-3">
-            {fileState === "current" ? (
-              <span className="flex items-center gap-2 text-[15px]">
-                <CircleCheck className="size-4 text-success" strokeWidth={2} />
-                Eingetragen
-              </span>
-            ) : (
-              <span className="flex items-center gap-2 text-[15px] text-muted">
-                <CircleAlert className={fileState === "outdated" ? "size-4 text-warning" : "size-4"} strokeWidth={2} />
-                {fileState === "outdated" ? "Veraltet, Schlüssel oder Adresse haben sich geändert" : "Noch nicht eingetragen"}
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-3">
             {canEdit && fileState !== "current" && (
               <Button
-                size="sm"
                 disabled={writing}
                 onClick={() =>
                   startWrite(async () => {
@@ -75,31 +86,39 @@ export function EmbedSettings({
                   })
                 }
               >
-                {writing && <Loader2 className="animate-spin" />}
+                {writing ? <Loader2 className="animate-spin" /> : <RefreshCw />}
                 {fileState === "outdated" ? "Aktualisieren" : "In die Website eintragen"}
               </Button>
+            )}
+            {fileState === "current" ? (
+              <span className="flex items-center gap-2 text-[15px]">
+                <CircleCheck className="size-4 text-success" strokeWidth={2} />
+                Eingetragen
+              </span>
+            ) : (
+              <span className="flex items-center gap-2 text-[15px] text-muted">
+                <CircleAlert className={fileState === "outdated" ? "size-4 text-warning" : "size-4"} strokeWidth={2} />
+                {fileState === "outdated" ? "Veraltet" : "Noch nicht eingetragen"}
+              </span>
             )}
           </div>
         </SettingsRow>
         <SettingsRow
+          id="public-key"
           icon={KeyRound}
           label="Öffentlicher Schlüssel"
-          description="Steht im HTML der Website und ist nicht geheim, aber nicht erratbar. Bei Spam einfach neu erzeugen."
+          description="Kann bei Spam erneuert werden."
         >
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 rounded-xl border border-border bg-subtle/60 py-1.5 pr-1.5 pl-4">
-              <code className="min-w-0 flex-1 truncate font-mono text-[15px]">{publicKey}</code>
-              <CopyButton value={publicKey} />
-            </div>
+          <CopyField label="Öffentlicher Schlüssel" value={publicKey}>
             {canEdit && (
               <ConfirmDialog
                 trigger={
                   <>
                     {rotating ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                    Neu erzeugen
+                    <span className="sr-only xl:not-sr-only">Neu erzeugen</span>
                   </>
                 }
-                triggerClassName={buttonStyles({ variant: "ghost", size: "sm", className: "self-start" })}
+                triggerClassName={buttonStyles({ variant: "ghost", size: "icon", className: fieldButton + " xl:w-auto xl:px-2" })}
                 title="Neuen Schlüssel erzeugen?"
                 description="Der alte Schlüssel funktioniert sofort nicht mehr. Steht er in kern.public.json, wird die Datei mit aktualisiert; Formulare und Statistik laufen wieder, sobald du veröffentlichst."
                 confirmLabel="Neu erzeugen"
@@ -117,31 +136,30 @@ export function EmbedSettings({
                 }
               />
             )}
+          </CopyField>
+        </SettingsRow>
+        <SettingsRow id="env" icon={FileCode2} label="Umgebungsvariablen" description="Für die manuelle Einbindung auf dem Webserver.">
+          <div className="flex flex-col gap-3">
+            {([["env-url", "PUBLIC_KERN_URL", cmsUrl], ["env-site", "PUBLIC_KERN_SITE", publicKey]] as const).map(([id, name, value]) => (
+              <div id={id} key={id} className="flex scroll-mt-24 flex-col gap-1.5">
+                <span className="font-mono text-sm text-muted">{name}</span>
+                <CopyField label={name} value={value} />
+              </div>
+            ))}
           </div>
         </SettingsRow>
-        <SettingsRow label="Alternativ als Umgebungsvariablen" description="Für Websites, die nicht kern.public.json lesen: als .env oder Build-Variablen. Gesetzte Variablen haben Vorrang vor der Datei." stacked>
-          <div className="flex items-start gap-2 rounded-xl border border-border bg-code p-4 text-white">
-            <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-sm leading-relaxed">{env}</pre>
-            <CopyButton value={env} />
-          </div>
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection title="Erlaubte Domains" description="Formulare werden nur angenommen, wenn sie von diesen Adressen abgeschickt werden.">
-        <SettingsRow icon={ShieldCheck} label="Immer erlaubt" description="Die Live-Adresse der Website, mit und ohne www. Lokal zusätzlich localhost.">
+        <SettingsRow id="domain" icon={ShieldCheck} label="Erlaubte Domain" description="Mit und ohne www.">
           <span className="flex items-center gap-2 text-[15px]">
             <Globe className="size-4 text-muted" strokeWidth={1.75} />
             {liveUrl ? <span className="font-mono">{new URL(liveUrl).host}</span> : <span className="text-muted">Keine Live-Adresse eingetragen</span>}
           </span>
         </SettingsRow>
-        <SettingsRow icon={Globe} label="Weitere Domains" description="Zum Beispiel eine Staging-Adresse. Mit Enter bestätigen.">
+        <SettingsRow id="domains" icon={Globe} label="Weitere Domains" description="Erlaube weiteren Websites, Formulare und Besucherstatistik zu nutzen. Bestätige jede Adresse mit Enter.">
           <div className="flex flex-col gap-3">
-            <TagInput key={saved.join(",")} defaultValue={origins} onValueChange={setOrigins} />
-            {canEdit && dirty && (
-              <Button
-                size="sm"
-                className="self-start"
-                disabled={saving}
+            <TagInput placeholder="https://staging.beispiel.de" key={saved.join(",")} defaultValue={origins} onValueChange={setOrigins} />
+            {canEdit && (
+              <SettingsActions><Button
+                disabled={!dirty || saving}
                 onClick={() =>
                   startSave(async () => {
                     const result = await saveAllowedOrigins(origins);
@@ -154,7 +172,7 @@ export function EmbedSettings({
               >
                 {saving && <Loader2 className="animate-spin" />}
                 Speichern
-              </Button>
+              </Button></SettingsActions>
             )}
           </div>
         </SettingsRow>

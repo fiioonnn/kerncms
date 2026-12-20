@@ -1,16 +1,20 @@
 "use server";
 
+import { saveAvatar } from "../avatar";
 import { and, desc, eq, gt, ne } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { invites, loginCodes, memberships, sessions, users } from "@/db/schema";
+import { invites, loginCodes, memberships, sessions, sites, users } from "@/db/schema";
+import { hasAccess } from "../login-access";
 import { run } from "../action";
 import { adminEmail, createSession, destroySession, getUser, hashToken, maySignUp, newLoginCode, requireUser, SESSION_COOKIE, userCount } from "../auth";
 import { sendLoginCode } from "../mail";
 import { clientIp, rateLimited } from "../public";
 import { notify } from "../notifications";
 import { revokeGrant } from "../oauth";
+import { hostCustomer } from "../custom-domains";
+import { deleteAccountWithMemberships } from "../team-access";
 import { SITE_COOKIE } from "../sites";
 
 function cleanEmail(email: unknown) {
@@ -68,13 +72,6 @@ export async function requestLoginCode(input: { email: string; name?: string }) 
   });
 }
 
-/** Admins (or KERN_ADMIN_EMAIL) and members of at least one site can sign in. */
-async function hasAccess(userId: string, isAdmin: boolean, email: string) {
-  if (isAdmin || email === adminEmail()) return true;
-  const [member] = await db.select({ siteId: memberships.siteId }).from(memberships).where(eq(memberships.userId, userId)).limit(1);
-  return !!member;
-}
-
 /** Step 2: checks the code and signs in. */
 export async function verifyLoginCode(input: { email: string; code: string; next?: string }) {
   const result = await run(async () => {
@@ -98,7 +95,7 @@ export async function verifyLoginCode(input: { email: string; code: string; next
     if (!user) {
       if (!row.name || !maySignUp(email, (await userCount()) === 0)) throw new Error("Für diese E-Mail-Adresse gibt es kein Konto.");
       // KERN_ADMIN_EMAIL (or the very first account in development) runs the instance.
-      [user] = await db.insert(users).values({ name: row.name, email, isAdmin: true }).returning({ id: users.id, isAdmin: users.isAdmin });
+      [user] = await db.insert(users).values({ name: row.name, email, isAdmin: true, bootstrapAdmin: true }).returning({ id: users.id, isAdmin: users.isAdmin });
     } else if (!user.isAdmin && email === adminEmail()) {
       await db.update(users).set({ isAdmin: true }).where(eq(users.id, user.id));
     }
@@ -111,31 +108,36 @@ export async function verifyLoginCode(input: { email: string; code: string; next
 
 export async function acceptInvite(input: { token: string; name?: string }) {
   const result = await run(async () => {
-    const [invite] = await db
-      .select()
-      .from(invites)
-      .where(and(eq(invites.id, hashToken(input.token)), gt(invites.expiresAt, new Date())))
-      .limit(1);
-    if (!invite) throw new Error("Diese Einladung ist abgelaufen oder wurde zurückgezogen.");
-
-    let userId = (await getUser())?.id;
-    if (!userId) {
-      const [existing] = await db.select().from(users).where(eq(users.email, invite.email)).limit(1);
-      if (existing) throw new Error("Für diese E-Mail-Adresse gibt es schon ein Konto. Bitte melde dich zuerst an.");
-      if (!input.name?.trim()) throw new Error("Bitte gib deinen Namen ein.");
-      // The invite link reached this mailbox, so it proves the address.
-      const [user] = await db.insert(users).values({ name: input.name.trim(), email: invite.email }).returning();
-      userId = user.id;
-      await createSession(user.id);
-    }
-    await db
-      .insert(memberships)
-      .values({ siteId: invite.siteId, userId, role: invite.role })
-      .onConflictDoUpdate({ target: [memberships.siteId, memberships.userId], set: { role: invite.role } });
-    await db.delete(invites).where(eq(invites.id, invite.id));
+    const session = await getUser();
+    const customer = await hostCustomer();
+    const { invite, userId } = await db.transaction(async tx => {
+      const [invite] = await tx.delete(invites)
+        .where(and(eq(invites.id, hashToken(input.token)), gt(invites.expiresAt, new Date())))
+        .returning();
+      if (!invite) throw new Error("Diese Einladung ist abgelaufen oder wurde zurückgezogen.");
+      if (customer) {
+        const [site] = await tx.select({ id: sites.id }).from(sites).where(and(eq(sites.id, invite.siteId), eq(sites.customerId, customer.id)));
+        if (!site) throw new Error("Die Einladung gilt für eine andere Website.");
+      }
+      if (session && session.email !== invite.email) throw new Error("Diese Einladung gilt für eine andere E-Mail-Adresse.");
+      let userId = session?.id;
+      if (!userId) {
+        const [existing] = await tx.select().from(users).where(eq(users.email, invite.email)).limit(1);
+        if (existing) throw new Error("Für diese E-Mail-Adresse gibt es schon ein Konto. Bitte melde dich zuerst an.");
+        if (!input.name?.trim()) throw new Error("Bitte gib deinen Namen ein.");
+        const [user] = await tx.insert(users).values({ name: input.name.trim(), email: invite.email }).returning();
+        userId = user.id;
+      }
+      const [added] = await tx.insert(memberships)
+        .values({ siteId: invite.siteId, userId, role: invite.role, customRoleId: invite.customRoleId })
+        .onConflictDoNothing().returning();
+      if (!added) throw new Error("Du bist bereits Mitglied dieser Website.");
+      return { invite, userId };
+    });
+    if (!session) await createSession(userId);
     (await cookies()).set(SITE_COOKIE, invite.siteId, { path: "/", sameSite: "lax", httpOnly: true, maxAge: 31_536_000 });
     const [user] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
-    await notify(invite.siteId, null, "team", `${user?.name ?? invite.email} ist dem Team beigetreten`, "/team");
+    await notify(invite.siteId, null, "team", `${user?.name ?? invite.email} ist dem Team beigetreten`, "/settings?tab=team");
     return null;
   });
   if (result.ok) redirect("/");
@@ -147,7 +149,7 @@ export async function logout() {
   redirect("/login");
 }
 
-export async function updateProfile(input: { name: string; email: string }) {
+export async function updateProfile(input: { name: string; email: string; avatar?: File | null }) {
   return run(async () => {
     const user = await requireUser();
     const email = cleanEmail(input.email);
@@ -155,6 +157,7 @@ export async function updateProfile(input: { name: string; email: string }) {
     if (!validEmail(email)) throw new Error("Bitte gib eine gültige E-Mail-Adresse ein.");
     const [taken] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, email), ne(users.id, user.id)));
     if (taken) throw new Error("Diese E-Mail-Adresse wird schon verwendet.");
+    if (input.avatar !== undefined) await saveAvatar(user.id, input.avatar);
     await db.update(users).set({ name: input.name.trim(), email }).where(eq(users.id, user.id));
     return null;
   });
@@ -196,12 +199,8 @@ export async function deleteAccount(input: { confirmEmail: string }) {
     const session = await requireUser();
     const [user] = await db.select().from(users).where(eq(users.id, session.id));
     if (cleanEmail(input.confirmEmail) !== user.email) throw new Error("Die E-Mail-Adresse stimmt nicht.");
-    const owned = await db.select().from(memberships).where(and(eq(memberships.userId, user.id), eq(memberships.role, "owner")));
-    for (const m of owned) {
-      const owners = await db.select().from(memberships).where(and(eq(memberships.siteId, m.siteId), eq(memberships.role, "owner")));
-      if (owners.length === 1) throw new Error("Du bist einziger Inhaber einer Website. Übertrage sie zuerst an jemand anderen.");
-    }
-    await db.delete(users).where(eq(users.id, user.id));
+    await deleteAccountWithMemberships(user.id);
+    await saveAvatar(user.id, null).catch(console.error);
     (await cookies()).delete(SESSION_COOKIE);
     return null;
   });

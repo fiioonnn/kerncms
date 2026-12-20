@@ -1,8 +1,12 @@
 "use client";
 
+import { useCan } from "@/components/kern/kern-provider";
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
-import { ArrowLeft, Check, ExternalLink, Loader2, MoreHorizontal, PanelLeft, Redo2, RefreshCw, RotateCcw, Save, Smartphone, Undo2 } from "lucide-react";
+import { AccordionPreference } from "@/components/kern/editor-accordion";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/toggles";
+import { use, useState, useSyncExternalStore } from "react";
+import { ArrowLeft, ExternalLink, Loader2, MoreHorizontal, PanelRight, Redo2, RefreshCw, RotateCcw, Save, Settings2, Smartphone, Undo2 } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { restartPreview } from "@/server/actions/site";
 import { PhonePreviewDialog } from "./phone-preview-dialog";
@@ -11,9 +15,6 @@ import { Button, buttonStyles } from "@/components/ui/button";
 import { Badge } from "@/components/ui/display";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { SegmentedControl, Tooltip } from "@/components/ui/overlay";
-import type { PageSummary } from "@/lib/kern-types";
-import { cn } from "@/lib/utils";
-import { PagePicker } from "./page-picker";
 import { devices } from "./preview";
 import { AssistantButton } from "./assistant-panel";
 
@@ -29,33 +30,8 @@ function useIsMac() {
 
 export type SaveState = "saved" | "dirty" | "saving";
 
-function SaveStatus({ state, className }: { state: SaveState; className?: string }) {
-  if (state === "saving") {
-    return (
-      <span className={cn("flex items-center gap-1.5 text-sm whitespace-nowrap text-muted", className)}>
-        <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
-        Speichert…
-      </span>
-    );
-  }
-  return state === "dirty" ? (
-    <span className={cn("flex items-center gap-2 text-sm font-medium whitespace-nowrap text-foreground", className)}>
-      <span className="size-2 rounded-full bg-warning" />
-      Ungespeichert
-    </span>
-  ) : (
-    <span className={cn("flex items-center gap-1.5 text-sm whitespace-nowrap text-muted", className)}>
-      <Check className="size-4" strokeWidth={1.75} />
-      Gespeichert
-    </span>
-  );
-}
-
 export function EditorTopbar({
-  pages,
-  name,
   title,
-  path,
   device,
   saveState,
   canEdit,
@@ -68,18 +44,12 @@ export function EditorTopbar({
   onRedo,
   onOpenPanel,
   onDeviceChange,
-  onPageSelect,
-  onPageCreated,
   onSave,
   onDiscard,
   onLeave,
   assistant,
-  seo,
 }: {
-  pages: PageSummary[];
-  name: string;
   title: string;
-  path: string;
   device: string;
   saveState: SaveState;
   canEdit: boolean;
@@ -94,19 +64,19 @@ export function EditorTopbar({
   onRedo: () => void;
   onOpenPanel: () => void;
   onDeviceChange: (value: string) => void;
-  onPageSelect: (name: string) => void;
-  onPageCreated: (name: string) => void;
   onSave: () => void;
   onDiscard: () => void;
   /** Back to the page list (asks first when there are unsaved changes). */
   onLeave: () => void;
   /** The AI assistant toggle; null when the user has no access. */
   assistant: { open: boolean; busy: boolean; onToggle: () => void } | null;
-  /** The SEO score button with its popover. */
-  seo?: React.ReactNode;
 }) {
+  const canDiscard = useCan("draft.discard");
+  const canRestart = useCan("preview.restart");
   const isMac = useIsMac();
   const mod = isMac ? "⌘" : "Strg+";
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const preference = use(AccordionPreference);
   const [phoneOpen, setPhoneOpen] = useState(false);
   const redoKey = isMac ? "⇧⌘Z" : "Strg+Y";
   const dirty = saveState !== "saved";
@@ -124,27 +94,16 @@ export function EditorTopbar({
           </Link>
         )}
       </Tooltip>
-      <span className="h-8 w-px shrink-0 bg-border max-sm:hidden" />
-      <Tooltip label="Eigenschaften und Blöcke">
-        <Button variant="ghost" size="icon" aria-label="Eigenschaften und Blöcke" onClick={onOpenPanel} className="lg:hidden">
-          <PanelLeft strokeWidth={1.75} />
+      <Tooltip label="Eigenschaften und Seitenbereiche">
+        <Button variant="ghost" size="icon" aria-label="Eigenschaften und Seitenbereiche" onClick={onOpenPanel} className="lg:hidden">
+          <PanelRight strokeWidth={1.75} />
         </Button>
       </Tooltip>
-      <PagePicker
-        pages={pages}
-        current={name}
-        title={title}
-        path={path}
-        onSelect={onPageSelect}
-        onCreated={onPageCreated}
-        canCreate={canEdit}
-      />
       {!canEdit && (
         <Badge tone="neutral" className="max-lg:hidden">
           Nur lesen
         </Badge>
       )}
-      {canEdit && <SaveStatus state={saveState} className="max-lg:hidden" />}
 
       <SegmentedControl
         label="Gerät"
@@ -156,7 +115,6 @@ export function EditorTopbar({
       <span className="flex-1 md:hidden" />
 
       <div className="flex items-center gap-2">
-        {seo}
         {assistant && <AssistantButton active={assistant.open} busy={assistant.busy} onClick={assistant.onToggle} />}
         {/* Wide screens: every tool in the bar. */}
         <div className="flex items-center gap-2 max-xl:hidden">
@@ -192,15 +150,15 @@ export function EditorTopbar({
 
         {/* Narrower screens: the same tools in a menu. Discard lives here on all sizes. */}
         <Menu>
-          <MenuTrigger
-            aria-label={dirty ? "Weitere Aktionen, ungespeicherte Änderungen" : "Weitere Aktionen"}
-            className={buttonStyles({ variant: "ghost", size: "icon", className: "relative" })}
-          >
-            <MoreHorizontal strokeWidth={1.75} />
-            {dirty && <span className="absolute top-2 right-2 size-2 rounded-full bg-warning ring-2 ring-surface lg:hidden" />}
-          </MenuTrigger>
+          <Tooltip label="Weitere Aktionen">
+            <MenuTrigger
+              aria-label="Weitere Aktionen"
+              className={buttonStyles({ variant: "ghost", size: "icon", className: "relative" })}
+            >
+              <MoreHorizontal strokeWidth={1.75} />
+            </MenuTrigger>
+          </Tooltip>
           <MenuContent className="w-64">
-            {canEdit && <SaveStatus state={saveState} className="h-10 px-3 lg:hidden" />}
             {canEdit && (
               <div className="xl:hidden">
                 <MenuItem icon={Undo2} disabled={!canUndo} onClick={onUndo} className="data-disabled:opacity-50">
@@ -218,7 +176,7 @@ export function EditorTopbar({
                 </MenuItem>
               </div>
             )}
-            {canEdit && (
+            {canEdit && canDiscard && (
               <MenuItem icon={RotateCcw} disabled={saveState !== "dirty"} onClick={onDiscard} className="data-disabled:opacity-50">
                 Verwerfen
               </MenuItem>
@@ -233,7 +191,7 @@ export function EditorTopbar({
                 Auf dem Handy ansehen
               </MenuItem>
             )}
-            {canEdit && (
+            {canRestart && (
               <MenuItem
                 icon={RefreshCw}
                 onClick={() =>
@@ -245,6 +203,7 @@ export function EditorTopbar({
                 Vorschau neu starten
               </MenuItem>
             )}
+            <MenuItem icon={Settings2} onClick={() => setSettingsOpen(true)}>Editor-Einstellungen</MenuItem>
             <div className="sm:hidden">
               <MenuSeparator />
               <MenuItem icon={ArrowLeft} onClick={onLeave}>
@@ -255,7 +214,7 @@ export function EditorTopbar({
         </Menu>
 
         {/* One primary action that follows the state: save first, then publish. */}
-        {canEdit &&
+        {!canEdit ? <PublishButton showDone /> :
           (saveState === "saving" ? (
             <Button disabled className="min-w-36 max-sm:min-w-0 max-sm:px-3 max-sm:text-sm">
               <Loader2 className="animate-spin" />
@@ -272,6 +231,13 @@ export function EditorTopbar({
             <PublishButton showDone className="min-w-36 max-sm:min-w-0 max-sm:px-3 max-sm:text-sm" />
           ))}
       </div>
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogContent size="sm" title="Editor-Einstellungen">
+          <Switch label="Mehrere Abschnitte offen lassen"
+            description="Beim Aufklappen bleiben andere Felder geöffnet. Das erleichtert das Kopieren zwischen Feldern."
+            checked={preference.multiple} onCheckedChange={preference.change} />
+        </DialogContent>
+      </Dialog>
       <PhonePreviewDialog open={phoneOpen} onOpenChange={setPhoneOpen} href={phoneHref} anywhere={phoneAnywhere} pageTitle={title} />
     </header>
   );

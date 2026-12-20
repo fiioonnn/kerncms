@@ -59,9 +59,30 @@ async function requireApp() {
   return app;
 }
 
-export async function appOctokit() {
-  const app = await requireApp();
-  return new Octokit({ authStrategy: createAppAuth, auth: { appId: app.appId, privateKey: app.privateKey } });
+function appOctokit({ appId, privateKey }: Pick<GithubAppConfig, "appId" | "privateKey">) {
+  return new Octokit({ authStrategy: createAppAuth, auth: { appId, privateKey } });
+}
+
+/** Verify the supplied credentials before replacing anything in the database. */
+export async function verifyGithubApp(appId: string, privateKey: string) {
+  let app;
+  try {
+    const octokit = appOctokit({ appId, privateKey });
+    const { data } = await octokit.apps.getAuthenticated({ request: { timeout: 15_000 } });
+    app = data;
+  } catch (error) {
+    // Never pass Octokit request details or key parsing errors to the action logger.
+    const status = (error as { status?: number }).status;
+    if (status === 403 || status === 429 || (status && status >= 500)) {
+      throw new Error("GitHub ist gerade nicht erreichbar. Bitte versuche es später erneut.");
+    }
+    throw new Error("GitHub konnte die App nicht bestätigen. Prüfe die App-ID und die zugehörige PEM-Datei.");
+  }
+  if (!app?.slug || String(app.id) !== appId) throw new Error("Die App-ID stimmt nicht mit der GitHub-App überein.");
+  if (app.permissions.contents !== "write") {
+    throw new Error("Gib der App auf GitHub unter „Repository permissions“ für „Contents“ Lese- und Schreibzugriff.");
+  }
+  return { appId, name: app.name, slug: app.slug, owner: accountName(app.owner), clientId: app.client_id ?? "" };
 }
 
 const tokens = ((globalThis as { __kernGhTokens?: Map<string, { token: string; expires: number }> }).__kernGhTokens ??= new Map());
@@ -89,7 +110,7 @@ function accountName(account: unknown) {
 }
 
 export async function listInstallations() {
-  const octokit = await appOctokit();
+  const octokit = appOctokit(await requireApp());
   const { data } = await octokit.apps.listInstallations({ per_page: 100 });
   return data.map((i) => ({
     id: String(i.id),

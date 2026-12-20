@@ -4,7 +4,17 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type SelectItem = { label: string; value: string };
+export type SelectItem = { label: string; value: string; count?: number };
+
+function itemLabel(item: SelectItem) {
+  if (item.count === undefined) return item.label;
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="truncate">{item.label}</span>
+      <span className="shrink-0 rounded-full bg-subtle px-1.5 text-xs font-medium text-muted tabular-nums">{item.count}</span>
+    </span>
+  );
+}
 
 /**
  * Labelled select. A visible `label` is wired to the trigger via aria-labelledby;
@@ -34,7 +44,7 @@ export function Select({
 }) {
   return (
     <BaseSelect.Root
-      items={items}
+      items={items.map(item => ({ value: item.value, label: itemLabel(item) }))}
       {...(value !== undefined ? { value } : { defaultValue })}
       disabled={disabled}
       onValueChange={(next) => onValueChange?.(next as string)}
@@ -69,7 +79,7 @@ export function Select({
                   value={item.value}
                   className="flex h-10 cursor-default items-center justify-between gap-6 rounded-lg px-3 text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset data-highlighted:bg-subtle"
                 >
-                  <BaseSelect.ItemText>{item.label}</BaseSelect.ItemText>
+                  <BaseSelect.ItemText>{itemLabel(item)}</BaseSelect.ItemText>
                   <BaseSelect.ItemIndicator className="text-accent">
                     <Check className="size-4" />
                   </BaseSelect.ItemIndicator>

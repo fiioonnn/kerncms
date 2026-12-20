@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
+import { VariableMenu } from "./global-variable";
+import { useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Copy, GripVertical, Plus, Trash2 } from "lucide-react";
 import { ImageField } from "@/components/media/media-picker";
 import { Button } from "@/components/ui/button";
@@ -87,8 +88,26 @@ export function FieldInput({
 }) {
   const id = useId();
   const kern = useOptionalKern();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  function insertVariable(token: string) {
+    const input = inputRef.current ?? textareaRef.current;
+    if (!input) return;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    onChange(input.value.slice(0, start) + token + input.value.slice(end));
+    requestAnimationFrame(() => {
+      if (!input.isConnected) return;
+      input.focus();
+      input.setSelectionRange(start + token.length, start + token.length);
+    });
+  }
   const marks = marksProp ?? kern?.config.marks ?? defaultMarks;
   const label = field.label + (field.required ? " *" : "");
+
+  const phoneExample = field.type === "text" && /telefon|phone|whatsapp/i.test(field.label)
+    ? field.description?.match(/(?:z\.\s*b\.|zum beispiel)\s*\+?\d[\d ()/-]*/i)?.[0]
+    : undefined;
 
   switch (field.type) {
     case "boolean":
@@ -208,11 +227,13 @@ export function FieldInput({
         <Field invalid={Boolean(error)}>
           <Label>{label}</Label>
           <Textarea
+            ref={textareaRef}
             value={typeof value === "string" ? value : ""}
             onChange={(e) => onChange(e.target.value)}
             rows={compact ? 3 : 4}
             aria-invalid={Boolean(error) || undefined}
           />
+          <VariableMenu insert={insertVariable} />
           {field.description && <Description>{field.description}</Description>}
           <ErrorText error={error} />
         </Field>
@@ -244,11 +265,14 @@ export function FieldInput({
         <Field invalid={Boolean(error)}>
           <Label>{label}</Label>
           <Input
+            ref={inputRef}
+            placeholder={phoneExample}
             type={field.type === "email" ? "email" : "text"}
             value={typeof value === "string" ? value : value === undefined || value === null ? "" : String(value)}
             onChange={(e) => onChange(e.target.value)}
           />
-          {field.description && <Description>{field.description}</Description>}
+          {field.type === "text" && <VariableMenu insert={insertVariable} />}
+          {field.description && !phoneExample && <Description>{field.description}</Description>}
           <ErrorText error={error} />
         </Field>
       );
@@ -338,7 +362,7 @@ function ListInput({
           const line = drag && drag.over === index && drag.from !== index ? drag.edge : null;
           return (
             <div
-              key={itemKeys[index]}
+              key={itemKeys[index]} data-focus-path={index}
               draggable={armed === index}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = "move";
@@ -445,8 +469,8 @@ function ListInput({
               {isOpen && (
                 <div className="flex flex-col gap-5 border-t border-border p-4">
                   {subFields.map((sub) => (
+                    <div key={sub.name} data-focus-path={sub.name} className="min-w-0 rounded-xl">
                     <FieldInput
-                      key={sub.name}
                       field={sub}
                       value={item[sub.name]}
                       marks={marks}
@@ -457,6 +481,7 @@ function ListInput({
                         onChange(next);
                       }}
                     />
+                    </div>
                   ))}
                 </div>
               )}

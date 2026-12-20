@@ -11,7 +11,7 @@ import { requireAdmin } from "../auth";
 import { encrypt } from "../crypto";
 
 const providers: AiProvider[] = ["anthropic", "openai"];
-const accessLevels: AiAccess[] = ["app_admin", "owner", "admin", "editor"];
+const accessLevels: AiAccess[] = ["app_admin", "owner", "admin", "editor", "permission"];
 
 function friendlyKeyError(error: unknown) {
   if (error instanceof Anthropic.AuthenticationError || error instanceof OpenAI.AuthenticationError) return "Der API-Schlüssel wurde abgelehnt.";

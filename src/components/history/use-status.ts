@@ -21,6 +21,7 @@ export type SiteStatus = {
   unpublished: { status: "A" | "M" | "D" | "R"; file: string }[];
   unread: number;
   formsUnread: number;
+  unreadByForm: Record<string, number>;
   approvalsOpen: number;
   /** Client time of the response, for "just finished" checks without Date.now() in render. */
   fetchedAt: number;

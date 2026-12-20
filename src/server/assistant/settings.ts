@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { aiSettings, type AiAccess, type AiProvider, type Role } from "@/db/schema";
 import { decrypt } from "../crypto";
+import { can, type Access } from "@/lib/permissions";
 import { hasRole } from "../sites";
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = { anthropic: "claude-opus-5-5", openai: "gpt-5" };
@@ -34,7 +35,7 @@ export function keyHint(row: NonNullable<Awaited<ReturnType<typeof loadAiSetting
 }
 
 export function mayUseAssistant(access: AiAccess, user: { isAdmin: boolean }, role: Role) {
-  if (user.isAdmin) return true;
+  if (user.isAdmin || access === "permission") return true;
   if (access === "app_admin") return false;
   return hasRole(role, access);
 }
@@ -43,7 +44,8 @@ export function mayUseAssistant(access: AiAccess, user: { isAdmin: boolean }, ro
  * The assistant is usable when the chosen provider has a working key and the user's role is allowed.
  * `standalone` says whether it is also offered outside the editor (sidebar, topbar, its own page).
  */
-export async function assistantFor(user: { isAdmin: boolean }, role: Role) {
+export async function assistantFor({ user, role, permissions }: Access & { user: { isAdmin: boolean }; role: Role }) {
+  if (!user.isAdmin && !can({ permissions }, "assistant.use")) return null;
   const row = await loadAiSettings();
   if (!row) return null;
   const apiKey = providerKey(row, row.provider);

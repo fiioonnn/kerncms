@@ -1,5 +1,6 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { Building2, ExternalLink, GitBranch, Globe, Loader2, MoreHorizontal, MousePointerClick, Plus, RefreshCw, RotateCcw, Search, Settings, Trash2, UserPlus } from "lucide-react";
@@ -102,14 +103,16 @@ export function SitesTable({ sites, customers }: { sites: Site[]; customers: Sel
                 const github = site.source === "github";
                 const host = hostOf(site.liveUrl);
                 return (
-                  <tr key={site.id}>
+                  <tr key={site.id} className="relative transition-colors hover:bg-subtle/50 focus-within:bg-subtle/50">
                     <Td className="py-3">
                       <span className="flex flex-col leading-snug">
-                        <span className="text-base font-medium whitespace-nowrap">{site.name}</span>
+                        <Link href={`/admin/sites/${site.id}`} className="text-base font-medium whitespace-nowrap after:absolute after:inset-0 focus-visible:outline-accent">
+                          {site.name}
+                        </Link>
                         <span className="text-sm whitespace-nowrap text-muted">{host ?? "Keine Live-Adresse"}</span>
                       </span>
                     </Td>
-                    <Td className="hidden md:table-cell">
+                    <Td className="hidden md:table-cell [&>a]:relative [&>button]:relative">
                       {site.customerId && site.customer ? (
                         <Link href={`/admin/customers/${site.customerId}`} className="font-medium hover:text-accent hover:underline">
                           {site.customer}
@@ -143,15 +146,17 @@ export function SitesTable({ sites, customers }: { sites: Site[]; customers: Sel
                       <DeployBadge deploy={site.lastDeploy} />
                     </Td>
                     <Td className="w-0 text-right">
-                      <span className="flex items-center justify-end gap-2">
+                      <span className="relative flex items-center justify-end gap-2">
                         <Button variant="secondary" size="sm" className="hidden md:inline-flex" disabled={opening !== null} onClick={() => open(site.id)}>
                           {opening === site.id ? <Loader2 className="animate-spin" /> : <MousePointerClick />}
                           Öffnen
                         </Button>
                         <Menu>
-                          <MenuTrigger aria-label={`Aktionen für ${site.name}`} className={buttonStyles({ variant: "ghost", size: "icon" })}>
-                            {syncing === site.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal strokeWidth={1.75} />}
-                          </MenuTrigger>
+                          <Tooltip label={`Aktionen für ${site.name}`}>
+                            <MenuTrigger aria-label={`Aktionen für ${site.name}`} className={buttonStyles({ variant: "ghost", size: "icon" })}>
+                              {syncing === site.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal strokeWidth={1.75} />}
+                            </MenuTrigger>
+                          </Tooltip>
                           <MenuContent>
                             <MenuItem icon={MousePointerClick} onClick={() => open(site.id)}>
                               Im CMS öffnen

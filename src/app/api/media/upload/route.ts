@@ -7,8 +7,12 @@ import { ForbiddenError, getWorkspace } from "@/server/sites";
 /** Multipart upload of one or more files into the site's media folder. */
 export async function POST(request: Request) {
   try {
-    const ws = await getWorkspace("editor");
+    const ws = await getWorkspace("media.upload");
+    const expected = request.headers.get("x-kern-site");
+    if (expected && expected !== ws.site.id) return Response.json({ ok: false, error: "Website gewechselt. Bitte lade die Seite neu." }, { status: 409 });
     const form = await request.formData();
+    const folder = form.get("folder");
+    if (typeof folder === "string" && folder.trim() && !ws.permissions.includes("media.folders")) throw new ForbiddenError();
     const files = form.getAll("file").filter((f): f is File => typeof f !== "string");
     if (files.length === 0) return Response.json({ ok: false, error: "Keine Datei ausgewählt." }, { status: 400 });
     const saved = await withSiteLock(ws.site.id, async () => {
@@ -27,7 +31,6 @@ export async function POST(request: Request) {
       return result;
     });
     // Uploaded into an open folder of the media library.
-    const folder = form.get("folder");
     if (typeof folder === "string" && folder.trim()) await moveToFolder(ws.site.id, saved.map((s) => s.name), folder);
     revalidatePath("/", "layout");
     return Response.json({ ok: true, names: saved.map((s) => s.name), values: saved.map((s) => s.value) });

@@ -33,7 +33,7 @@ export function useResizableWidth({ initial = 400, min = 340, max = 720 } = {}) 
       let latest = startWidth;
       setDragging(true);
       const move = (ev: PointerEvent) => {
-        latest = clamp(startWidth + ev.clientX - startX);
+        latest = clamp(startWidth + startX - ev.clientX);
         setWidth(latest);
       };
       const up = () => {
@@ -53,8 +53,8 @@ export function useResizableWidth({ initial = 400, min = 340, max = 720 } = {}) 
     (e: React.KeyboardEvent<HTMLElement>) => {
       const step = e.shiftKey ? 64 : 16;
       let next: number | null = null;
-      if (e.key === "ArrowLeft") next = clamp(width - step);
-      if (e.key === "ArrowRight") next = clamp(width + step);
+      if (e.key === "ArrowLeft") next = clamp(width + step);
+      if (e.key === "ArrowRight") next = clamp(width - step);
       if (e.key === "Home") next = min;
       if (e.key === "End") next = max;
       if (next === null) return;

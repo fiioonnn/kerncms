@@ -1,13 +1,15 @@
 "use client";
 
+import { EditorPreferences, PreviewVisibility } from "@/components/kern/editor-accordion";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { FilePlus2, Loader2 } from "lucide-react";
 import { emptyValues } from "@/components/kern/field-renderer";
 import { useCan, useKern } from "@/components/kern/kern-provider";
 import { MediaPickerDialog } from "@/components/media/media-picker";
 import { Button, buttonStyles } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/toggles";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { toast } from "@/components/ui/toast";
@@ -18,9 +20,9 @@ import { discardPage, loadPage, savePage, writePageDraft } from "@/server/action
 import { AssistantPanel, useAssistantChat, type AssistantContext } from "./assistant-panel";
 import { NewPageDialog } from "./page-picker";
 import { blockSummary, changedLeaves, fieldLabel, fieldTypesFor, getAt, newBlockId, samePath, setAt, typeAt } from "./paths";
-import { PreviewFrame, PreviewLoader, usePreview } from "./preview";
-import { SeoButton, useSeo } from "./seo-panel";
-import { GlobalDialog } from "./global-dialog";
+import { devices, PreviewFrame, PreviewLoader, usePreview } from "./preview";
+import { SeoPanel, useSeo } from "./seo-panel";
+import { GlobalsEditor, type GlobalItem } from "../../(app)/globals/globals-editor";
 import { EditorSidebar, SidebarDrawer, type SidebarTab } from "./sidebar";
 import { EditorTopbar, type SaveState } from "./topbar";
 import { editorTitle } from "./title";
@@ -38,7 +40,7 @@ type Doc = {
   framePath: string;
 };
 
-type Guard = { kind: "page"; name: string } | { kind: "leave" };
+type Guard = { kind: "page"; name: string; suffix: string; settings: boolean } | { kind: "leave" };
 
 const HISTORY_LIMIT = 100;
 /** Changes to the same field within this window become one undo step (typing). */
@@ -86,24 +88,26 @@ function normalizeFrameValue(type: FieldType | null, value: unknown) {
 }
 
 export function Editor({
+  globals,
   pages,
   name,
   page,
   requested,
 }: {
+  globals: GlobalItem[];
   pages: PageSummary[];
   name: string | null;
   page: PageData | null;
   requested: string | null;
 }) {
   if (!name || !page) return <NoPages />;
-  return <PageEditor pages={pages} name={name} page={page} requested={requested} />;
+  return <EditorPreferences><PageEditor globals={globals} pages={pages} name={name} page={page} requested={requested} /></EditorPreferences>;
 }
 
 function NoPages() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const canEdit = useCan("editor");
+  const canEdit = useCan("pages.create");
   return (
     <div className="flex h-dvh items-center justify-center">
       <EmptyState
@@ -128,10 +132,11 @@ function NoPages() {
   );
 }
 
-function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; name: string; page: PageData; requested: string | null }) {
+function PageEditor({ globals, pages, name, page, requested }: { globals: GlobalItem[]; pages: PageSummary[]; name: string; page: PageData; requested: string | null }) {
   const router = useRouter();
   const { config, site } = useKern();
-  const canEdit = useCan("editor");
+  const canEdit = useCan("pages.edit");
+  const canSettings = useCan("pages.settings");
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const isMd = useMediaQuery("(min-width: 768px)");
   const { preview, startError, restart, idle, resume, markActive } = usePreview({
@@ -144,36 +149,74 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
   const [switching, startSwitch] = useTransition();
 
   const [doc, setDoc] = useState(() => freshDoc(name, page, pages.find((p) => p.name === name)?.status));
-  const [selectedId, setSelectedId] = useState<string | null>(page.blocks[0]?.id ?? null);
-  /** Field clicked in the preview; the sidebar then shows just that (null: all fields). */
+  const params = useSearchParams();
+  const [resumeEntry] = useState(() => {
+    const key = params.get("collection");
+    if (!key || !config.collections.some(c => c.key === key)) return null;
+    const block = page.blocks.find(b => b.id === params.get("block"));
+    return { key, block: block?.id, device: devices.find(d => d.value === params.get("device"))?.value,
+      width: Number(params.get("width")) || 640, scroll: Number(params.get("sidebar")) || 0 };
+  });
+  const restorePreview = useRef(Boolean(resumeEntry));
+  const [selectedId, setSelectedId] = useState<string | null>(resumeEntry?.block ?? null);
+  /** Field clicked in the preview; the sidebar highlights it within the full section. */
   const [focus, setFocus] = useState<{ blockId: string; path: string } | null>(null);
   const focusPath = focus && focus.blockId === selectedId ? focus.path : null;
-  const [tab, setTab] = useState<SidebarTab>("properties");
-  const [device, setDevice] = useState("desktop");
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tab, setTab] = useState<SidebarTab>(resumeEntry ? resumeEntry.block ? "properties" : "collections" : "blocks");
+  const [panelTransition, setPanelTransition] = useState<{ id: number; target: SidebarTab; blockType?: string } | null>(null);
+  const panelTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(panelTimer.current), [name]);
+  function showPanel(next: SidebarTab, select?: () => void, blockType?: string, sameSection = false) {
+    window.clearTimeout(panelTimer.current);
+    const reveal = () => {
+      setSeoHint(null);
+      select?.();
+      setTab(next);
+    };
+    if ((sameSection && next === tab && (isDesktop || drawerOpen)) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setPanelTransition(null);
+      reveal();
+      return;
+    }
+    setPanelTransition(previous => ({ id: (previous?.id ?? 0) + 1, target: next, blockType }));
+    panelTimer.current = window.setTimeout(reveal, 160);
+  }
+  const [device, setDevice] = useState(resumeEntry?.device ?? "desktop");
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(resumeEntry));
   const [revision, setRevision] = useState(0);
   const [fieldRevs, setFieldRevs] = useState<Record<string, number>>({});
   const [frameLoaded, setFrameLoaded] = useState(false);
   const [frameTyping, setFrameTyping] = useState(false);
   const [saving, setSaving] = useState(false);
   const [writing, setWriting] = useState(false);
+  const [externalOpen, setExternalOpen] = useState(false);
+  const [external, setExternal] = useState<string | null>(null);
+  const [destination, setDestination] = useState({ name, suffix: "", settings: false });
   const [guard, setGuard] = useState<Guard | null>(null);
   const [guardBusy, setGuardBusy] = useState(false);
-  const [switchTitle, setSwitchTitle] = useState<string | null>(null);
   const [imagePick, setImagePick] = useState<{ blockId: string; field: string } | null>(null);
-  const [globalHint, setGlobalHint] = useState<string | null>(null);
+  const [seoHint, setSeoHint] = useState<{ field: string } | null>(null);
+  const [globalHint, setGlobalHint] = useState({ target: "" });
+  function openGlobal(target: string) {
+    showPanel("globals", () => setGlobalHint({ target }), undefined, target.split("#")[0] === (globalHint.target.split("#")[0] || globals[0]?.global.key));
+    if (!isDesktop) setDrawerOpen(true);
+  }
   const kern = useKern();
+  const hintKey = "kern-hide-control-hint:" + kern.user.id;
+  const [touchHint, setTouchHint] = useState(false);
+  const [hintOpen, setHintOpen] = useState(false);
+  const [hideHint, setHideHint] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const seo = useSeo(name, canEdit);
+  const seo = useSeo(name, canSettings);
 
   // Another page was opened (router.replace → new props): start over with its content.
   if (doc.name !== name) {
     setDoc(freshDoc(name, page, pages.find((p) => p.name === name)?.status));
-    setSelectedId(page.blocks[0]?.id ?? null);
+    setSelectedId(null);
+    if (destination.name === name && destination.settings) setTab("page");
+    else if (tab === "properties") setTab("blocks");
     setRevision((n) => n + 1);
-    setFrameLoaded(false);
     setFrameTyping(false);
-    setSwitchTitle(null);
   }
 
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -201,17 +244,38 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
   const blockDefs = config.blocks;
   const defs = useMemo(() => new Map(blockDefs.map((d) => [d.type, d])), [blockDefs]);
   const fieldTypes = useMemo(() => fieldTypesFor(blockDefs), [blockDefs]);
+  const [collectionKey, setCollectionKey] = useState(resumeEntry?.key ?? config.collections[0]?.key);
+  const [entryId, setEntryId] = useState<string | null>(null);
+  function openCollection(key: string, id: string | null = null) {
+    showPanel("collections", () => {
+      setCollectionKey(key);
+      setEntryId(id);
+    }, undefined, key === collectionKey);
+    if (!isDesktop) setDrawerOpen(true);
+  }
+  const collections = Object.fromEntries(blockDefs.filter(d => d.source?.kind === "collection").map(d => [d.type, d.source!.key]));
   const blockLabels = useMemo(() => Object.fromEntries(blockDefs.map((d) => [d.type, d.label])), [blockDefs]);
 
   const data = doc.data;
   const blocks = data.blocks;
   const selected = blocks.find((b) => b.id === selectedId);
-  const dirty = doc.data !== doc.saved || doc.serverUnsaved || frameTyping;
+  const dirty = canEdit && (doc.data !== doc.saved || doc.serverUnsaved || frameTyping);
   const saveState: SaveState = saving ? "saving" : dirty ? "dirty" : "saved";
   const previewOrigin = preview?.url ? new URL(preview.url).origin : null;
-  const frameSrc = !idle && preview?.status === "ready" && preview.url ? preview.url + doc.framePath : null;
+  const frameSrc = !idle && preview?.status === "ready" && preview.url ? preview.url + doc.framePath + (destination.name === name ? destination.suffix : "") : null;
 
   /* ----- Talking to the preview ----- */
+
+  const watched = useRef(new Map<string, { target: string; update: (outside: boolean) => void }>());
+  const watch = useCallback((id: string, target: string, update: (outside: boolean) => void) => {
+    const frame = frameRef.current?.contentWindow;
+    watched.current.set(id, { target, update });
+    if (previewOrigin) frame?.postMessage({ source: "kern-editor", type: "watchField", id, target }, previewOrigin);
+    return () => {
+      watched.current.delete(id);
+      if (previewOrigin) frame?.postMessage({ source: "kern-editor", type: "unwatchField", id }, previewOrigin);
+    };
+  }, [previewOrigin]);
 
   const post = (message: Record<string, unknown>) => {
     const win = frameRef.current?.contentWindow;
@@ -360,9 +424,9 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
       return { ...d, blocks: [...d.blocks.slice(0, at), block, ...d.blocks.slice(at)] };
     });
     setSelectedId(id);
-    setTab("properties");
+    showPanel("properties");
     scrollOnReady.current = true;
-    toast.success(`Block „${def.label}“ hinzugefügt`);
+    toast.success(`Seitenbereich „${def.label}“ hinzugefügt`);
   };
 
   const moveBlock = (id: string, toIndex: number) => {
@@ -391,7 +455,7 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     });
     setSelectedId(copyId);
     scrollOnReady.current = true;
-    toast.success(`Block „${defs.get(copy.type)?.label ?? copy.type}“ dupliziert`);
+    toast.success(`Seitenbereich „${defs.get(copy.type)?.label ?? copy.type}“ dupliziert`);
   };
 
   const removeBlock = (id: string) => {
@@ -515,16 +579,16 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     globals: config.globals.map((g) => ({ key: g.key, label: g.label })),
   };
 
-  const openPage = async (target: string) => {
+  const openPage = async (target: string, suffix: string, settings: boolean) => {
+    setDestination({ name: target, suffix, settings });
     await flushWrite();
-    setSwitchTitle(pages.find((p) => p.name === target)?.title ?? null);
     startSwitch(() => router.replace(`/editor?page=${encodeURIComponent(target)}`, { scroll: false }));
   };
 
-  const requestPage = (target: string) => {
+  const requestPage = (target: string, suffix = "", settings = false) => {
     if (target === docRef.current.name) return;
-    if (dirty) setGuard({ kind: "page", name: target });
-    else void openPage(target);
+    if (dirty) setGuard({ kind: "page", name: target, suffix, settings });
+    else void openPage(target, suffix, settings);
   };
 
   const leave = async () => {
@@ -540,7 +604,7 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     if (!ok) return;
     const pending = guard;
     setGuard(null);
-    if (pending.kind === "page") void openPage(pending.name);
+    if (pending.kind === "page") void openPage(pending.name, pending.suffix, pending.settings);
     else void leave();
   };
 
@@ -578,18 +642,43 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
     const msg = event.data as { source?: string; type?: string; [key: string]: unknown };
     if (!msg || msg.source !== "kern-preview") return;
+    if (msg.type === "fieldVisibility" && typeof msg.id === "string") {
+      const current = watched.current.get(msg.id);
+      if (current && current.target === msg.target) current.update(msg.outside === true);
+      return;
+    }
     markActive();
     const blockId = typeof msg.blockId === "string" ? msg.blockId : null;
     const field = typeof msg.field === "string" ? msg.field : null;
     const block = blockId ? docRef.current.data.blocks.find((b) => b.id === blockId) : undefined;
     const type = block && field ? typeAt(fieldTypes[block.type], field) : null;
 
+    if (msg.type === "fieldUnavailable") {
+      toast.info("Dieses Feld ist auf der aktuellen Seite nicht sichtbar.");
+      return;
+    }
+    if (msg.type === "controlHint") {
+      if (hideHint) return;
+      try {
+        if (localStorage.getItem(hintKey) === "1") return;
+      } catch { /* Browser storage is optional. */ }
+      setTouchHint(msg.touch === true);
+      setHintOpen(true);
+      return;
+    }
+
     switch (msg.type) {
       case "ready": {
         setFrameLoaded(true);
-        post({ type: "schema", fieldTypes, blockLabels });
+        post({ type: "schema", fieldTypes: canEdit ? fieldTypes : {}, blockLabels, collections, readOnly: !canEdit });
         if (selectedRef.current) post({ type: "select", blockId: selectedRef.current, scroll: scrollOnReady.current });
         scrollOnReady.current = false;
+        break;
+      }
+      case "collection": {
+        const key = block && collections[block.type];
+        if (!key || !config.collections.some(c => c.key === key)) break;
+        openCollection(key, typeof msg.entryId === "string" ? msg.entryId : null);
         break;
       }
       case "select": {
@@ -597,15 +686,16 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
           setSelectedId(null);
           break;
         }
-        setSelectedId(blockId);
-        setFocus(field ? { blockId, path: field } : null);
-        setTab("properties");
+        showPanel("properties", () => {
+          setSelectedId(blockId);
+          setFocus(field ? { blockId, path: field } : null);
+        }, block?.type, blockId === selectedId);
         // Small screens: the properties live in the slide-over, so selecting a block opens it.
-        if (!isDesktop && blockId !== selectedRef.current) setDrawerOpen(true);
+        if (!isDesktop) setDrawerOpen(true);
         break;
       }
       case "edit": {
-        if (!block || !field) break;
+        if (!block || !field || !canEdit) break;
         frameTypingRef.current = true;
         setFrameTyping(true);
         updateBlock(block.id, field, normalizeFrameValue(type, msg.value), { write: false, patch: false });
@@ -615,7 +705,7 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
         const wasTyping = frameTypingRef.current;
         frameTypingRef.current = false;
         setFrameTyping(false);
-        if (!block || !field) break;
+        if (!block || !field || !canEdit) break;
         updateBlock(block.id, field, normalizeFrameValue(type, msg.value), { patch: false });
         if (wasTyping) scheduleWrite();
         if (type && UNCONTROLLED.has(type)) {
@@ -631,14 +721,32 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
         break;
       }
       case "navigate": {
-        const path = typeof msg.path === "string" ? msg.path : "";
-        const target = pages.find((p) => samePath(p.path, path));
-        if (target) requestPage(target.name);
-        else toast.info("Keine Seite im CMS", { description: `${path} wird nicht über kerncms bearbeitet.` });
+        const href = typeof msg.href === "string" ? msg.href : msg.path;
+        if (typeof href !== "string") break;
+        const url = URL.parse(href, previewOrigin);
+        if (!url || !["https:", "http:", "mailto:", "tel:"].includes(url.protocol) || url.username || url.password) {
+          toast.info("Dieser Link wird in der Vorschau nicht unterstützt.");
+          break;
+        }
+        const live = kern.site.liveUrl && URL.parse(kern.site.liveUrl);
+        if (url.origin !== previewOrigin && (!live || url.origin !== live.origin)) {
+          setExternal(url.href);
+          setExternalOpen(true);
+          break;
+        }
+        const target = pages.find(p => samePath(p.path, url.pathname));
+        if (samePath(doc.framePath, url.pathname)) {
+          if (frameSrc && new URL(frameSrc).search !== url.search) {
+            setDestination({ name, suffix: url.search + url.hash, settings: false });
+          } else {
+            post({ type: "anchor", hash: url.hash });
+          }
+        } else if (target) requestPage(target.name, url.search + url.hash);
+        else toast.info("Keine Seite im CMS", { description: url.pathname + " wird nicht über kerncms bearbeitet." });
         break;
       }
       case "global": {
-        if (typeof msg.ref === "string") setGlobalHint(msg.ref);
+        if (typeof msg.ref === "string") openGlobal(msg.ref);
         break;
       }
       case "shortcut": {
@@ -668,20 +776,36 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
   const pickValue = pickBlock && imagePick ? getAt(pickBlock, imagePick.field) : undefined;
   const pageList = pages.map((p) => (p.name === name ? { ...p, title: data.title, path: data.path, status: dirty ? "unsaved" : p.status } : p)) as PageSummary[];
 
-  // A check in the SEO popover was clicked: show where it can be fixed.
+  // A check in the SEO panel was clicked: show where it can be fixed.
   const showSeoTarget = (target: SeoTarget) => {
     if (!isDesktop) setDrawerOpen(true);
     if (target.kind === "block") {
-      selectBlock(target.blockId);
-      setTab("properties");
+      const block = blocks.find(item => item.id === target.blockId);
+      if (!block) return;
+      showPanel("properties", () => {
+        selectBlock(block.id);
+        if (target.field) setFocus({ blockId: block.id, path: target.field });
+      }, block.type);
     } else if (target.kind === "seo") {
-      setTab("page");
+      showPanel("page", () => setSeoHint({ field: target.field }));
     }
   };
 
   const sidebarProps = {
+    seoPanel: <SeoPanel seo={seo} name={name} canEdit={canSettings} onTarget={showSeoTarget} />,
+    pages: pageList,
+    current: name,
+    onPageSettings: (target: string) => {
+      if (target === name) showPanel("page");
+      else requestPage(target, "", true);
+    },
+    onPageSelect: (target: string) => {
+      setDrawerOpen(false);
+      requestPage(target);
+    },
     tab,
-    onTabChange: setTab,
+    panelTransition,
+    onTabChange: showPanel,
     page: data,
     defs,
     blockDefs,
@@ -693,7 +817,11 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     onSelect: (id: string) => selectBlock(id),
     onOpen: (id: string) => {
       selectBlock(id);
-      setTab("properties");
+      showPanel("properties");
+    },
+    onShowField: (blockId: string, field: string) => {
+      post({ type: "showField", blockId, field, explicit: true });
+      if (!isDesktop) setDrawerOpen(false);
     },
     onFieldChange: (blockId: string, fieldName: string, value: unknown) => updateBlock(blockId, fieldName, value),
     onPageChange: updatePageField,
@@ -702,34 +830,36 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
     onMove: moveBlock,
     onDuplicate: duplicateBlock,
     onRemove: removeBlock,
-    onOpenGlobal: (key: string) => setGlobalHint(key),
+    onOpenGlobal: openGlobal,
+    returnParams: new URLSearchParams({ page: name, device, ...(tab === "properties" && selectedId ? { block: selectedId } : {}) }).toString(),
+    resumeScroll: resumeEntry?.scroll,
+    collectionKey, entryId, onCollectionChange: openCollection,
+    globalPanel: globals.length ? <GlobalsEditor globals={globals} sidebar={{ hint: globalHint, select: openGlobal, show: (ref) => {
+      post({ type: "showField", ref, explicit: true });
+      if (!isDesktop) setDrawerOpen(false);
+    } }} /> : <p className="p-4 text-sm text-muted">Keine Website-Informationen eingerichtet.</p>,
     focusPath,
-    onFocusPathChange: (path: string | null) => {
-      setFocus(path && selectedRef.current ? { blockId: selectedRef.current, path } : null);
-      if (selectedRef.current) post({ type: "select", blockId: selectedRef.current, field: path, scroll: false });
-    },
+    focusSelection: focus,
+    seoHint: tab === "page" ? seoHint : null,
   };
 
   return (
-    <div className="flex h-dvh flex-col">
+    <PreviewVisibility value={watch}>
+    <div className="fixed inset-0 flex h-dvh flex-col overflow-clip [&_.overflow-y-auto]:overscroll-y-contain">
       <PreviewLoader
         preview={preview}
         startError={startError}
-        visible={!frameLoaded || switching}
-        title={switching ? `${switchTitle ?? "Seite"} wird geladen` : undefined}
+        visible={!frameLoaded}
         onRestart={() => {
           setFrameLoaded(false);
           void restart();
         }}
-        canRestart={canEdit}
+        canRestart={kern.permissions.includes("preview.restart")}
         idle={idle}
         onResume={resume}
       />
       <EditorTopbar
-        pages={pageList}
-        name={name}
         title={data.title}
-        path={data.path}
         device={device}
         saveState={saveState}
         canEdit={canEdit}
@@ -742,27 +872,15 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
         onRedo={redo}
         onOpenPanel={() => setDrawerOpen(true)}
         onDeviceChange={setDevice}
-        onPageSelect={requestPage}
-        onPageCreated={(created) => {
-          router.refresh();
-          requestPage(created);
-        }}
         onSave={() => void save()}
         onDiscard={() => void discardChanges()}
         onLeave={() => (dirty ? setGuard({ kind: "leave" }) : void leave())}
         assistant={kern.assistant ? { open: assistantOpen, busy: assistant.busy, onToggle: () => setAssistantOpen((v) => !v) } : null}
-        seo={<SeoButton seo={seo} name={name} canEdit={canEdit} onTarget={showSeoTarget} />}
       />
       <div className="relative flex min-h-0 flex-1">
-        {isDesktop ? (
-          <EditorSidebar {...sidebarProps} />
-        ) : (
-          <SidebarDrawer open={drawerOpen} onOpenChange={setDrawerOpen}>
-            <EditorSidebar {...sidebarProps} drawer />
-          </SidebarDrawer>
-        )}
         <PreviewFrame
           src={frameSrc}
+          initialWidth={resumeEntry?.width}
           device={device}
           fluid={!isMd}
           frameRef={frameRef}
@@ -770,11 +888,27 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
             setFrameLoaded(true);
             seo.refresh();
             // Also sent on "ready"; this one reaches the overlay even if it guessed the editor's origin wrong.
-            post({ type: "schema", fieldTypes, blockLabels });
+            post({ type: "schema", fieldTypes: canEdit ? fieldTypes : {}, blockLabels, collections, readOnly: !canEdit });
+            watched.current.forEach(({ target }, id) => post({ type: "watchField", id, target }));
+            if (restorePreview.current && frameSrc) {
+              post({ type: "restoreEditorScroll" });
+              restorePreview.current = false;
+              window.history.replaceState(null, "", "/editor?page=" + encodeURIComponent(name));
+            }
             if (selectedId) post({ type: "select", blockId: selectedId, scroll: false });
           }}
         >
+          {switching && (
+            <div role="status" aria-label="Seite wird geladen" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 animate-pulse bg-accent" />
+          )}
         </PreviewFrame>
+        {isDesktop ? (
+          <EditorSidebar {...sidebarProps} />
+        ) : (
+          <SidebarDrawer open={drawerOpen} onOpenChange={setDrawerOpen}>
+            <EditorSidebar {...sidebarProps} drawer />
+          </SidebarDrawer>
+        )}
         {kern.assistant && <AssistantPanel chat={assistant} context={assistantContext} open={assistantOpen} onOpenChange={setAssistantOpen} docked={isDesktop} />}
       </div>
 
@@ -788,7 +922,43 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
         }}
       />
 
-      <GlobalDialog target={globalHint} onClose={() => setGlobalHint(null)} canEdit={canEdit} />
+
+      <Dialog open={hintOpen} onOpenChange={open => {
+        if (!open && hideHint) {
+          try { localStorage.setItem(hintKey, "1"); } catch { /* Keep the choice for this session. */ }
+        }
+        setHintOpen(open);
+      }}>
+        <DialogContent
+          size="sm"
+          title="Links und Buttons im Editor"
+          description={touchHint
+            ? "Tippen Sie zum Bearbeiten. Halten Sie einen Link oder Button kurz gedrückt, um ihn zu öffnen oder die Aktion auszulösen."
+            : "Mit einem Linksklick bearbeiten Sie den Inhalt. Mit einem Rechtsklick öffnen Sie einen Link oder lösen eine Aktion aus."}
+          footer={<DialogClose className={buttonStyles()}>Verstanden</DialogClose>}
+        >
+          <Checkbox label="Nicht mehr anzeigen" checked={hideHint} onCheckedChange={setHideHint} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={externalOpen} onOpenChange={setExternalOpen} onOpenChangeComplete={open => !open && setExternal(null)}>
+        <DialogContent
+          title="Externen Link öffnen?"
+          description="Dieser Link führt aus der Vorschau. Möchtest du ihn in einem neuen Tab öffnen?"
+          footer={
+            <>
+              <DialogClose className={buttonStyles({ variant: "secondary" })}>Abbrechen</DialogClose>
+              {external && (
+                <a href={external} target="_blank" rel="noopener noreferrer" className={buttonStyles()} onClick={() => setExternalOpen(false)}>
+                  Link öffnen
+                </a>
+              )}
+            </>
+          }
+        >
+          <p dir="ltr" className="rounded-xl bg-subtle p-3 text-sm [overflow-wrap:anywhere]">{external}</p>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={guard !== null} onOpenChange={(open) => !open && !guardBusy && setGuard(null)}>
         <DialogContent
@@ -800,14 +970,14 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
           }
           footer={
             <>
-              <Button
+              {kern.permissions.includes("draft.discard") && <Button
                 variant="ghost"
                 className="mr-auto -ml-2 text-danger hover:bg-danger-soft hover:text-danger"
                 disabled={guardBusy}
                 onClick={() => void resolveGuard("discard")}
               >
                 Verwerfen
-              </Button>
+              </Button>}
               <DialogClose className={buttonStyles({ variant: "secondary" })} disabled={guardBusy}>
                 Weiter bearbeiten
               </DialogClose>
@@ -820,5 +990,6 @@ function PageEditor({ pages, name, page, requested }: { pages: PageSummary[]; na
         />
       </Dialog>
     </div>
+    </PreviewVisibility>
   );
 }

@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import type { AiProvider } from "@/db/schema";
 import { readSkillFile } from "../skill";
-import { runTool, toolLabel, TOOLS, type ToolContext } from "./tools";
+import { runTool, toolLabel, toolsFor, type ToolContext } from "./tools";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -42,13 +42,8 @@ function skillText() {
 export type AgentMode = "editor" | "app";
 
 const INTRO: Record<AgentMode, string> = {
-  editor: `Du bist der KI-Assistent von kerncms, einem Git-basierten visuellen CMS für Astro-Websites. Du arbeitest im Editor direkt mit der Person zusammen, die die Website pflegt, und hast vollen Zugriff auf das Repository der Website: Inhalte (Seiten-JSON, Markdown-Einträge, Globals), kern.config.yaml, Astro-Komponenten, Styles und alles andere. Dazu kannst du die Daten der Website lesen (Statistiken, Formular-Nachrichten, Verlauf, SEO) und alles ändern, was die Person im CMS ändern kann.`,
-  app: `Du bist der KI-Assistent von kerncms, einem Git-basierten visuellen CMS für Astro-Websites. Die Person spricht mit dir auf der Assistenten-Seite des CMS, nicht im Editor. Du hast Zugriff auf alles zu ihrer Website:
-- die Daten: Statistiken (get_analytics), Formular-Nachrichten (list_form_submissions), Verlauf und Veröffentlichungen (get_history), SEO einzelner Seiten (seo_check), Einstellungen, Team, Medien, Freigaben, Papierkorb und einen Überblick über Seiten, Inhalte und offene Punkte (site_overview);
-- alles, was man in der Oberfläche einstellen und ändern kann, mit den Rechten der angemeldeten Person;
-- das Repository der Website: Inhalte (Seiten-JSON, Markdown-Einträge, Globals), kern.config.yaml, Astro-Komponenten, Styles und alles andere.
-
-Bei Fragen zu Zahlen, Besuchern, Anfragen oder dem Stand der Website hole dir zuerst die Daten mit den passenden Werkzeugen und antworte dann konkret mit Zahlen; erfinde nie Werte. Vergleiche Zeiträume, nenne Auffälligkeiten und schlage sinnvolle nächste Schritte vor. Wenn die Person etwas ändern möchte, setze es direkt im Repository um.`,
+  editor: `Du bist der KI-Assistent von kerncms. Du unterstützt die Person im visuellen Editor ihrer Astro-Website. Die verfügbaren Werkzeuge richten sich nach ihren Rechten auf dieser Website.`,
+  app: `Du bist der KI-Assistent von kerncms. Die Person spricht mit dir auf der Assistenten-Seite. Nutze nur die für diese Website freigeschalteten Werkzeuge. Hole aktuelle Zahlen mit den passenden Werkzeugen und erfinde keine Werte.`,
 };
 
 async function systemPrompt(mode: AgentMode) {
@@ -59,7 +54,7 @@ Wie du arbeitest:
 - Du kannst alles ändern, was die Person in der Oberfläche des CMS ändern kann, mit genau ihren Rechten: Seiten anlegen, löschen und ihre Einstellungen ändern, Einträge und Globals, Weiterleitungen, Medien (Angaben, Ordner, Löschen), Formular-Nachrichten (gelesen, archiviert, Spam, löschen) und Formular-Einstellungen, Website-Einstellungen, Veröffentlichen, Freigaben, Versionen wiederherstellen, Papierkorb und Team. Diese Werkzeuge rufen dieselben Funktionen auf wie die Knöpfe im CMS; lehnt eines wegen fehlender Rechte ab, sag der Person, wer das erledigen kann. Für Inhalte sind die Werkzeuge (save_global, save_entry, update_page_settings) oft sicherer als Dateien direkt zu bearbeiten.
 - Frage vor allem, was sich nicht einfach rückgängig machen lässt oder nach außen wirkt, ausdrücklich nach und warte auf ein Ja: Veröffentlichen, Freigeben, endgültiges Löschen (Formular-Nachrichten, Papierkorb), den Entwurf zurücksetzen, Team-Änderungen und Einladungen, Mails erneut verschicken, Änderungen an den Website-Einstellungen. Hat die Person genau das in ihrer Nachricht schon verlangt, ist das die Bestätigung.
 - Hochladen von Dateien, Plattform-Administration (Kunden, Websites verbinden, KI- und Speicher-Einstellungen) und Wechsel der Website gehen nur in der Oberfläche.
-- Sieh dir zuerst die betroffenen Dateien an, bevor du etwas änderst. Nutze edit_file für gezielte Änderungen und write_file für neue Dateien.
+- Sieh dir zuerst die betroffenen Dateien an, bevor du etwas änderst. Nutze save_page_blocks zum Bearbeiten bestehender Seiten. Wenn Werkzeuge für direkte Dateiänderungen fehlen, verwende ausschließlich die freigegebenen CMS-Aktionen und respektiere deren Grenzen.
 - Für reine Textänderungen ändere nur die Inhaltsdateien (Seiten-JSON, Einträge, Globals), nicht die Komponenten.
 - Für strukturelle Änderungen (neue Blöcke, Felder, Globals, Sammlungen; etwa einen fest eingebauten Text in ein Global verschieben) halte dich genau an den Skill unten: kern.config.yaml, src/content.config.ts, Inhaltsdateien, Komponenten und die Editor-Markierungen (data-kern-*) müssen zusammenpassen. Prüfe kern.config.yaml danach mit validate_config.
 - Erhalte die vorhandene Formatierung von JSON-Dateien (Einrückung, Schlüsselreihenfolge).
@@ -79,7 +74,7 @@ const FALLBACK_MODELS = /^claude-(fable-5-[12]|opus-5(-5)?|sonnet-5-5)$/;
 
 async function runAnthropic(run: AgentRun) {
   const client = new Anthropic({ apiKey: run.apiKey });
-  const tools: Anthropic.Beta.BetaTool[] = TOOLS.map((t) => ({
+  const tools: Anthropic.Beta.BetaTool[] = toolsFor(run.tools).map((t) => ({
     name: t.name,
     description: t.description,
     input_schema: t.schema,
@@ -139,7 +134,7 @@ async function runAnthropic(run: AgentRun) {
 
 async function runOpenAI(run: AgentRun) {
   const client = new OpenAI({ apiKey: run.apiKey });
-  const tools: OpenAI.Responses.FunctionTool[] = TOOLS.map((t) => ({
+  const tools: OpenAI.Responses.FunctionTool[] = toolsFor(run.tools).map((t) => ({
     type: "function",
     name: t.name,
     description: t.description,

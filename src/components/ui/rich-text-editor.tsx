@@ -1,5 +1,6 @@
 "use client";
 
+import { VariableMenu } from "@/components/kern/global-variable";
 import { useMemo, useState } from "react";
 import type { MarkDef } from "@/lib/kern-types";
 import { cleanMarkHtml, createMarkExtensions } from "@/components/kern/marks";
@@ -216,6 +217,7 @@ export function RichTextEditor({
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       {label && <span className="text-[15px] font-medium">{label}</span>}
+      {editor && <VariableMenu insert={token => editor.chain().focus().insertContent({ type: "text", text: token }).run()} />}
       <div className="overflow-hidden rounded-xl border border-border-strong bg-surface transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15">
         <div className="flex flex-wrap items-center gap-1 border-b border-border bg-subtle/60 p-2">
           {editor && state ? (

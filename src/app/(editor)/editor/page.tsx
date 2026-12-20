@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { getPageForEditor } from "@/server/queries";
+import { getGlobals, getPageForEditor } from "@/server/queries";
 import { Editor } from "./editor";
 import { editorTitle } from "./title";
 
@@ -15,6 +15,6 @@ export async function generateMetadata({ searchParams }: PageProps<"/editor">) {
 /** `?page=` is a file name (`ueber-uns`) or a URL path (`/ueber-uns`); without it the start page opens. */
 export default async function EditorPage({ searchParams }: PageProps<"/editor">) {
   const requested = requestedOf((await searchParams).page);
-  const { pages, name, page } = await load(requested);
-  return <Editor pages={pages} name={name} page={page} requested={requested} />;
+  const [{ pages, name, page }, globals] = await Promise.all([load(requested), getGlobals()]);
+  return <Editor globals={globals.map(({ global, values }) => ({ global, values, updated: null, icon: null }))} pages={pages} name={name} page={page} requested={requested} />;
 }

@@ -1,11 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { KeyRound, Loader2, LogOut, Monitor, Plug, Smartphone, Tablet, Trash2 } from "lucide-react";
-import { PageContainer } from "@/components/layout/page-container";
+import { SettingsActions } from "../settings/settings-actions";
+
+import { PasskeyCard } from "@/components/auth/passkeys";
+import { useKern } from "@/components/kern/kern-provider";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Loader2, LogOut, Monitor, Plug, Smartphone, Tablet, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
-import { Avatar, Badge, Card, CardContent, CardHeader, PageHeader } from "@/components/ui/display";
+import { Avatar, Badge, Card, CardContent, CardHeader } from "@/components/ui/display";
 import { Description, Field, Input, Label } from "@/components/ui/field";
 import { Switch } from "@/components/ui/toggles";
 import { toast } from "@/components/ui/toast";
@@ -58,7 +62,7 @@ function ConnectedApps({ apps: initial }: { apps: ConnectedApp[] }) {
   const [apps, setApps] = useState(initial);
   const [pending, startTransition] = useTransition();
   return (
-    <Card>
+    <Card id="apps">
       <CardHeader title="Verbundene Apps" description="Apps wie Claude, denen du über den kerncms-Connector Lesezugriff gegeben hast." />
       <CardContent className="pt-3">
         {apps.length === 0 ? (
@@ -102,7 +106,8 @@ function ConnectedApps({ apps: initial }: { apps: ConnectedApp[] }) {
   );
 }
 
-export function ProfileView({ user, sessions: initialSessions, apps }: { user: User; sessions: Session[]; apps: ConnectedApp[] }) {
+export function ProfileView({ membership, passkeys, user, sessions: initialSessions, apps }: { membership: React.ReactNode; passkeys: React.ComponentProps<typeof PasskeyCard>["entries"]; user: User; sessions: Session[]; apps: ConnectedApp[] }) {
+  const router = useRouter();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [saved, setSaved] = useState({ name: user.name, email: user.email });
@@ -110,17 +115,30 @@ export function ProfileView({ user, sessions: initialSessions, apps }: { user: U
   const [prefs, setPrefs] = useState(user.preferences);
   const [sessions, setSessions] = useState(initialSessions);
   const [pending, startTransition] = useTransition();
-  const dirty = name !== saved.name || email !== saved.email;
+  const { user: account } = useKern();
+  const picker = useRef<HTMLInputElement>(null);
+  const [avatar, setAvatar] = useState<File | null>();
+  const [preview, setPreview] = useState<string>();
+  useEffect(() => {
+    if (preview) return () => URL.revokeObjectURL(preview);
+  }, [preview]);
+  const dirty = avatar !== undefined || name !== saved.name || email !== saved.email;
 
   function saveProfile() {
     setError(null);
     startTransition(async () => {
-      const result = await updateProfile({ name, email });
+      const result = await updateProfile({ name, email, avatar });
       if (!result.ok) {
         setError(result.error);
         return;
       }
-      setSaved({ name: name.trim(), email: email.trim().toLowerCase() });
+      const next = { name: name.trim(), email: email.trim().toLowerCase() };
+      setAvatar(undefined);
+      setPreview(undefined);
+      setSaved(next);
+      setName(next.name);
+      setEmail(next.email);
+      router.refresh();
       toast.success("Profil gespeichert");
     });
   }
@@ -138,141 +156,153 @@ export function ProfileView({ user, sessions: initialSessions, apps }: { user: U
   }
 
   return (
-    <PageContainer className="max-w-4xl">
-      <PageHeader title="Profil" description="Deine persönlichen Angaben, Benachrichtigungen und Anmeldungen." />
+    <div className="@container/profile">
+      <div className="grid items-start gap-5 @min-[54rem]/profile:grid-cols-[minmax(0,1fr)_35%]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <Card>
+            <CardHeader title="Persönliche Angaben" description="So sehen dich andere im Team." />
+            <CardContent>
+              <form id="profile-settings"
+                className="flex flex-col gap-6"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveProfile();
+                }}
+              >
+                <div className="flex items-center gap-5">
+                  <Avatar src={avatar === null ? undefined : preview ?? account.avatar} name={name || "?"} className="size-20 text-2xl" />
+                  <div className="grid gap-2">
+                    <input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      if (file.size > 3 * 1024 * 1024) return setError("Bitte ein Bild bis 3 MB auswählen.");
+                      setError(null);
+                      setAvatar(file);
+                      setPreview(URL.createObjectURL(file));
+                    }} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="secondary" disabled={pending} onClick={() => picker.current?.click()}>Profilbild wählen</Button>
+                      {(avatar || (avatar !== null && account.avatar)) && (
+                        <Button type="button" variant="ghost" disabled={pending} onClick={() => {
+                          setPreview(undefined);
+                          setAvatar(account.avatar ? null : undefined);
+                        }}>Entfernen</Button>
+                      )}
+                    </div>
+                    <span className="text-sm text-muted">JPEG, PNG oder WebP · bis 3 MB</span>
+                  </div>
+                </div>
+                <Field>
+                  <Label>Name</Label>
+                  <Input id="profile-name" required disabled={pending} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                </Field>
+                <Field>
+                  <Label>E-Mail</Label>
+                  <Input id="profile-email" required disabled={pending} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+                  <Description>An diese Adresse schicken wir deinen Anmeldecode und Benachrichtigungen.</Description>
+                </Field>
+                {error && (
+                  <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[15px] text-danger">
+                    {error}
+                  </p>
+                )}
+                <SettingsActions>
+                  <Button id="profile-save" type="submit" form="profile-settings" disabled={!dirty || pending}>
+                    {pending && <Loader2 className="animate-spin" />}
+                    Speichern
+                  </Button>
+                </SettingsActions>
+              </form>
+            </CardContent>
+          </Card>
 
-      <div className="flex flex-col gap-6">
-        <Card>
-          <CardHeader title="Persönliche Angaben" description="So sehen dich andere im Team." />
-          <CardContent>
-            <form
-              className="flex flex-col gap-6"
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveProfile();
-              }}
-            >
-              <div className="flex items-center gap-5">
-                <Avatar name={name || "?"} className="size-20 text-2xl" />
-                <span className="text-sm text-muted">Das Kürzel entsteht aus deinem Namen.</span>
-              </div>
-              <Field>
-                <Label>Name</Label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-              </Field>
-              <Field>
-                <Label>E-Mail</Label>
-                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-                <Description>An diese Adresse schicken wir deinen Anmeldecode und Benachrichtigungen.</Description>
-              </Field>
-              {error && (
-                <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[15px] text-danger">
-                  {error}
-                </p>
-              )}
-              <div className="flex justify-end border-t border-border pt-6">
-                <Button type="submit" disabled={!dirty || pending}>
-                  {pending && <Loader2 className="animate-spin" />}
-                  Speichern
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
+          <PasskeyCard entries={passkeys} />
+          {membership}
 
-        <Card>
-          <CardHeader title="Anmeldung" />
-          <CardContent>
-            <div className="flex items-center gap-4 rounded-xl border border-border bg-subtle/50 px-5 py-4">
-              <KeyRound className="size-6 shrink-0 text-muted" strokeWidth={1.75} />
-              <span className="text-[15px]">
-                Du meldest dich ohne Passwort an: Wir schicken dir bei jeder Anmeldung einen einmaligen Code an{" "}
-                <span className="font-medium">{saved.email}</span>.
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader title="Benachrichtigungen" description="Per E-Mail, für alle Websites, auf die du Zugriff hast." />
-          <CardContent className="flex flex-col gap-7">
-            {notificationPrefs.map((n) => (
-              <Switch
-                key={n.key}
-                label={n.label}
-                description={n.description}
-                checked={prefs[n.key] ?? n.default}
-                onCheckedChange={(checked) => setPref(n.key, checked)}
-              />
-            ))}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Aktive Sitzungen"
-            description="Browser, in denen du gerade angemeldet bist."
-            action={
-              sessions.length > 1 && (
-                <ConfirmDialog
-                  trigger={
-                    <>
-                      <LogOut />
-                      Andere Geräte abmelden
-                    </>
-                  }
-                  triggerClassName={buttonStyles({ variant: "secondary", size: "sm" })}
-                  title="Alle anderen Geräte abmelden?"
-                  description="Du bleibst nur in diesem Browser angemeldet. Überall sonst ist eine neue Anmeldung nötig."
-                  confirmLabel="Abmelden"
-                  danger
-                  onConfirm={() =>
-                    startTransition(async () => {
-                      const result = await revokeOtherSessions();
-                      if (!result.ok) toast.error("Abmelden fehlgeschlagen", { description: result.error });
-                      else {
-                        setSessions((list) => list.filter((s) => s.current));
-                        toast.success(result.data === 1 ? "1 Gerät abgemeldet" : `${result.data} Geräte abgemeldet`);
-                      }
-                    })
-                  }
-                />
-              )
-            }
-          />
-          <CardContent className="pt-3">
-            <ul className="flex flex-col divide-y divide-border">
-              {sessions.map((s) => {
-                const { label, Icon } = describeAgent(s.userAgent);
-                return (
-                  <li key={s.id} className="flex items-center gap-4 py-4">
-                    <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted">
-                      <Icon className="size-5" strokeWidth={1.75} />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex items-center gap-2 text-[15px] font-medium">
-                        {label}
-                        {s.current && <Badge tone="success">Dieses Gerät</Badge>}
+          <Card id="sessions">
+            <CardHeader
+              title="Aktive Sitzungen"
+              description="Browser, in denen du gerade angemeldet bist."
+              action={
+                sessions.length > 1 && (
+                  <ConfirmDialog
+                    trigger={
+                      <>
+                        <LogOut />
+                        Andere Geräte abmelden
+                      </>
+                    }
+                    triggerClassName={buttonStyles({ variant: "secondary", size: "sm" })}
+                    title="Alle anderen Geräte abmelden?"
+                    description="Du bleibst nur in diesem Browser angemeldet. Überall sonst ist eine neue Anmeldung nötig."
+                    confirmLabel="Abmelden"
+                    danger
+                    onConfirm={() =>
+                      startTransition(async () => {
+                        const result = await revokeOtherSessions();
+                        if (!result.ok) toast.error("Abmelden fehlgeschlagen", { description: result.error });
+                        else {
+                          setSessions((list) => list.filter((s) => s.current));
+                          toast.success(result.data === 1 ? "1 Gerät abgemeldet" : `${result.data} Geräte abgemeldet`);
+                        }
+                      })
+                    }
+                  />
+                )
+              }
+            />
+            <CardContent className="pt-3">
+              <ul className="flex flex-col divide-y divide-border">
+                {sessions.map((s) => {
+                  const { label, Icon } = describeAgent(s.userAgent);
+                  return (
+                    <li key={s.id} className="flex items-center gap-4 py-4">
+                      <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted">
+                        <Icon className="size-5" strokeWidth={1.75} />
                       </span>
-                      <span suppressHydrationWarning className="truncate text-sm text-muted">Angemeldet {formatWhen(s.createdAt)}</span>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </CardContent>
-        </Card>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex items-center gap-2 text-[15px] font-medium">
+                          {label}
+                          {s.current && <Badge tone="success">Dieses Gerät</Badge>}
+                        </span>
+                        <span suppressHydrationWarning className="truncate text-sm text-muted">Angemeldet {formatWhen(s.createdAt)}</span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </CardContent>
+          </Card>
 
-        <ConnectedApps apps={apps} />
+          <ConnectedApps apps={apps} />
 
-        <Card className="border-danger/30">
-          <CardHeader title="Konto löschen" description="Dein Zugang zu allen Websites wird entfernt. Deine Änderungen bleiben im Verlauf erhalten." />
-          <CardContent className="flex justify-end">
-            <DeleteAccountDialog email={saved.email} />
-          </CardContent>
-        </Card>
+        </div>
+        <div className="flex min-w-0 flex-col gap-5">
+          <Card id="notifications">
+            <CardHeader title="Benachrichtigungen" description="Per E-Mail, für alle Websites, auf die du Zugriff hast." />
+            <CardContent className="flex flex-col gap-7">
+              {notificationPrefs.map((n) => (
+                <Switch
+                  key={n.key}
+                  label={n.label}
+                  description={n.description}
+                  checked={prefs[n.key] ?? n.default}
+                  onCheckedChange={(checked) => setPref(n.key, checked)}
+                />
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card id="delete-account" className="border-danger/30">
+            <CardHeader title="Konto löschen" description="Dein Zugang zu allen Websites wird entfernt. Deine Änderungen bleiben im Verlauf erhalten." />
+            <CardContent className="flex justify-end">
+              <DeleteAccountDialog email={saved.email} />
+            </CardContent>
+          </Card>
+        </div>
       </div>
-    </PageContainer>
+    </div>
   );
 }
 

@@ -10,6 +10,13 @@
 (() => {
   if (window.__kernOverlay || window.parent === window) return;
   window.__kernOverlay = true;
+  if (document.currentScript?.src) {
+    const variables = document.createElement("script");
+    variables.src = new URL("/kern-variables.js", document.currentScript.src).href;
+    window.addEventListener("load", () => {
+      if (!window.__kernVariables) document.head.appendChild(variables);
+    }, { once: true });
+  }
 
   const ACCENT = "#2f5bea";
   /** Types the editor can show in its panel; anything else (lists, list items) is a container. */
@@ -24,6 +31,7 @@
 
   let fieldTypes = {}; // "hero" -> { "headline": "inline", "tiles": "list", "tiles.*.title": "text" }
   let blockLabels = {};
+  let collections = {};
   let selectedId = null;
   let editing = null; // { el, blockId, field, kind, before }
 
@@ -41,6 +49,11 @@
   /* ---------- Styles ---------- */
   const style = document.createElement("style");
   style.textContent = `
+    @media (any-pointer: coarse) {
+      a[href], button, summary, [role="button"], [aria-expanded], [aria-controls] {
+        -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+      }
+    }
     [data-kern-block] { position: relative; }
     .kern-hover-block { outline: 2px dashed ${ACCENT}66 !important; outline-offset: -2px; }
     .kern-selected-block { outline: 2px solid ${ACCENT} !important; outline-offset: -2px; }
@@ -102,7 +115,19 @@
     chip.style.top = Math.max(4, rect.top - 26) + "px";
   }
 
+  let followCollection = false;
+  function positionCollection(event) {
+    if (!followCollection) return;
+    chip.style.display = "block";
+    const x = event.clientX + 16;
+    const y = event.clientY + 18;
+    chip.style.left = Math.max(4, Math.min(x, innerWidth - chip.offsetWidth - 4)) + "px";
+    chip.style.top = (y + chip.offsetHeight > innerHeight - 4 ? event.clientY - chip.offsetHeight - 10 : y) + "px";
+  }
+  document.addEventListener("mousemove", positionCollection);
+
   function clearHover() {
+    followCollection = false;
     document
       .querySelectorAll(".kern-hover-block,.kern-hover-field,.kern-hover-global")
       .forEach((n) => n.classList.remove("kern-hover-block", "kern-hover-field", "kern-hover-global", "kern-kind-inline"));
@@ -159,7 +184,15 @@
     if (editing) return;
     clearHover();
     const block = blockOf(e.target);
-    if (block) {
+    if (block && collections[block.dataset.kernType] && !fieldOf(e.target, block) && !closest(e.target, "[data-kern-global]")) {
+      block.classList.add("kern-hover-global");
+      chip.textContent = "Sammlungen";
+      chip.className = "kern-chip-global";
+      followCollection = true;
+      positionCollection(e);
+      return;
+    }
+    if (block && !closest(e.target, "[data-kern-global]")) {
       block.classList.add("kern-hover-block");
       const field = fieldOf(e.target, block);
       if (field) {
@@ -259,60 +292,119 @@
   });
 
   /* ---------- Clicks ---------- */
-  document.addEventListener(
-    "click",
-    (e) => {
-      const target = e.target;
-      const link = closest(target, "a[href]");
-      // Clicks inside the text being edited place the caret; links there must not navigate.
-      if (editing && editing.el.contains(target)) {
-        if (link) e.preventDefault();
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-
-      const block = blockOf(target);
-      if (!block) {
-        stopEditing();
-        // Global content (logo, navigation, footer) wins over the link it sits in.
-        const global = closest(target, "[data-kern-global]");
-        if (global) {
-          send("global", { ref: global.getAttribute("data-kern-global") });
-          return;
-        }
-        if (link) {
-          const url = new URL(link.href, location.href);
-          if (url.origin === location.origin && url.pathname !== location.pathname) send("navigate", { path: url.pathname });
-        }
-        return;
-      }
-
-      const blockId = block.getAttribute("data-kern-block");
-      const field = fieldOf(target, block);
-      // Commit the previous text before announcing the new selection.
-      if (editing && (!field || editing.el !== field.el)) stopEditing();
-      markSelected(blockId, false, field ? field.path : null);
-      send("select", { blockId, field: field ? field.path : null });
-
-      /* Inline editing, switched off (see INLINE_EDITING):
-      if (field && INLINE.has(field.kind)) {
-        startEditing(field.el, block, field.path, field.kind);
-        return;
-      }
+  function selectTarget(target) {
+    const global = closest(target, "[data-kern-global]");
+    if (global) {
       stopEditing();
-      if (field && field.kind === "image") send("pickImage", { blockId, field: field.path });
-      */
-      if (INLINE_EDITING && field && INLINE.has(field.kind)) {
-        startEditing(field.el, block, field.path, field.kind);
-        return;
-      }
+      send("global", { ref: global.getAttribute("data-kern-global") });
+      return;
+    }
+    const block = blockOf(target);
+    if (!block) {
       stopEditing();
-    },
-    true,
-  );
+      return;
+    }
 
-  // Forms in the preview must not submit; summaries must not toggle while selecting.
+    const blockId = block.getAttribute("data-kern-block");
+    const field = fieldOf(target, block);
+    if (!field && collections[block.dataset.kernType]) {
+      stopEditing();
+      send("collection", { blockId, entryId: closest(target, "[data-kern-entry]")?.dataset.kernEntry });
+      return;
+    }
+    // Commit the previous text before announcing the new selection.
+    if (editing && (!field || editing.el !== field.el)) stopEditing();
+    markSelected(blockId, false, field ? field.path : null);
+    send("select", { blockId, field: field ? field.path : null });
+
+    if (INLINE_EDITING && field && INLINE.has(field.kind)) {
+      startEditing(field.el, block, field.path, field.kind);
+      return;
+    }
+    stopEditing();
+  }
+
+  const controlSelector = 'a[href], button, summary, [role="button"], [aria-expanded], [aria-controls], label[for], input[type="checkbox"], [onclick]';
+  let lastControl = null;
+  let touch = null;
+  let consumed = null;
+  let lastTouch = 0;
+  function activate(control) {
+    lastControl = null;
+    stopEditing();
+    if (control.matches("a[href]")) {
+      const url = URL.parse(control.getAttribute("href"), document.baseURI);
+      if (url) send("navigate", { href: url.href });
+    } else control.click();
+  }
+
+  function cancelPress() {
+    clearTimeout(touch?.timer);
+    touch = null;
+  }
+
+  window.addEventListener("pointerdown", event => {
+    cancelPress();
+    consumed = null;
+    lastTouch = event.pointerType === "touch" ? Date.now() : 0;
+    if (!lastTouch || !event.isPrimary) return;
+    const control = closest(event.target, controlSelector);
+    if (!control) return;
+    const timer = setTimeout(() => {
+      cancelPress();
+      if (!control.isConnected) return;
+      consumed = control;
+      activate(control);
+    }, 500);
+    touch = { x: event.clientX, y: event.clientY, timer };
+  }, true);
+  window.addEventListener("pointermove", event => {
+    if (touch && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) cancelPress();
+  }, true);
+  for (const type of ["pointerup", "pointercancel", "scroll", "blur"]) {
+    window.addEventListener(type, cancelPress, true);
+  }
+  window.addEventListener("contextmenu", event => {
+    const control = closest(event.target, controlSelector);
+    if (!control) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (control === consumed) return;
+    cancelPress();
+    if (lastTouch && Date.now() - lastTouch < 2000) consumed = control;
+    activate(control);
+  }, true);
+
+  window.addEventListener("click", event => {
+    const target = event.target;
+    const control = closest(target, controlSelector);
+    if (consumed && event.detail > 0) {
+      consumed = null;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (control && event.detail > 0 && lastControl === control) {
+      send("controlHint", { touch: Date.now() - lastTouch < 2000 });
+      lastControl = null;
+    } else {
+      lastControl = event.detail > 0 ? control : null;
+    }
+    if (!control && !blockOf(target) && !closest(target, "[data-kern-global]")) return;
+    if (control && event.detail === 0 && !control.matches("a[href]")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (control && event.detail === 0) {
+      const url = URL.parse(control.getAttribute("href"), document.baseURI);
+      if (url) send("navigate", { href: url.href });
+    } else selectTarget(target);
+  }, true);
+
+  document.addEventListener("auxclick", (event) => {
+    if (event.button === 1 && closest(event.target, "a[href]")) event.preventDefault();
+  }, true);
+
+  // Forms in the preview must not submit.
   document.addEventListener("submit", (e) => e.preventDefault(), true);
 
   /**
@@ -339,6 +431,39 @@
     if (/^(normal|nowrap)$/.test(getComputedStyle(el).whiteSpace)) el.style.whiteSpace = "pre-line";
   }
 
+  function resolveField(msg) {
+      const global = typeof msg.ref === "string";
+      const root = global ? document : blockById(msg.blockId);
+      const attr = global ? "data-kern-global" : "data-kern-field";
+      const path = CSS.escape(global ? msg.ref : msg.field);
+      const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+      const find = selector => Array.from(root?.querySelectorAll(selector) || []).find(visible);
+      const field = find(`[${attr}="${path}"]`) || find(`[${attr}^="${path}."]`);
+      const target = field || (!global && visible(root) ? root : null);
+      return { target, global, field };
+  }
+
+  const watched = new Map();
+  let visibilityFrame = 0;
+  function checkVisibility() {
+    if (!watched.size || visibilityFrame) return;
+    visibilityFrame = requestAnimationFrame(() => {
+      visibilityFrame = 0;
+      for (const [id, watch] of watched) {
+        const { target } = resolveField(watch.descriptor);
+        const rect = target?.getBoundingClientRect();
+        const outside = !!rect && (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth);
+        if (outside === watch.outside) continue;
+        watch.outside = outside;
+        send("fieldVisibility", { id, target: watch.target, outside });
+      }
+    });
+  }
+  addEventListener("scroll", checkVisibility, true);
+  addEventListener("resize", checkVisibility);
+  new ResizeObserver(checkVisibility).observe(document.documentElement);
+  new MutationObserver(checkVisibility).observe(document.documentElement, { childList: true, subtree: true });
+
   /* ---------- Messages from the editor ---------- */
   addEventListener("message", (e) => {
     if (e.source !== window.parent) return;
@@ -346,9 +471,40 @@
     if (!msg || msg.source !== "kern-editor") return;
     if (parentOrigin === "*" || parentOrigin !== e.origin) parentOrigin = e.origin;
 
-    if (msg.type === "schema") {
+    if (msg.type === "anchor" && typeof msg.hash === "string") {
+      if (!msg.hash) window.scrollTo(0, 0);
+      else {
+        location.hash = msg.hash;
+        try { document.getElementById(decodeURIComponent(msg.hash.slice(1)))?.scrollIntoView(); } catch {}
+      }
+    } else if (msg.type === "watchField") {
+      watched.set(msg.id, { target: msg.target, descriptor: JSON.parse(msg.target) });
+      checkVisibility();
+    } else if (msg.type === "unwatchField") {
+      watched.delete(msg.id);
+    } else if (msg.type === "showField") {
+      const { target, global, field } = resolveField(msg);
+      if (!target) {
+        if (msg.explicit) send("fieldUnavailable", {});
+        return;
+      }
+      if (!global) markSelected(msg.blockId, false, field?.getAttribute(attr));
+      const rect = target.getBoundingClientRect();
+      if (msg.explicit || rect.top < 0 || rect.bottom > innerHeight) {
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        target.scrollIntoView({ block: rect.height > innerHeight ? "start" : "center", behavior: reduced ? "instant" : "smooth" });
+      }
+    } else if (msg.type === "restoreEditorScroll") {
+      try {
+        const top = Number(sessionStorage.getItem(SCROLL_KEY));
+        if (top > 0) window.scrollTo({ top, behavior: "instant" });
+      } catch {}
+    } else if (msg.type === "scrollBy" && Number.isFinite(msg.delta)) {
+      window.scrollBy({ top: msg.delta, behavior: "instant" });
+    } else if (msg.type === "schema") {
       fieldTypes = msg.fieldTypes || {};
       blockLabels = msg.blockLabels || {};
+      collections = msg.collections || {};
     } else if (msg.type === "select" || msg.type === "scrollTo") {
       markSelected(msg.blockId, msg.scroll !== false, typeof msg.field === "string" ? msg.field : null);
     } else if (msg.type === "patch") {
@@ -363,6 +519,7 @@
       } else if (msg.html) el.innerHTML = value;
       else if (typeOf(block, msg.field) === "textarea") patchMultiline(el, value);
       else el.textContent = value;
+      el.dispatchEvent(new Event("kern:patch", { bubbles: true }));
     }
   });
 

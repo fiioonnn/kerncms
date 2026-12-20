@@ -4,8 +4,8 @@
  * re-score instantly when only the focus keyword changes.
  */
 
-export type SeoHeading = { level: number; text: string; blockId: string | null };
-export type SeoImage = { src: string; alt: string | null; blockId: string | null };
+export type SeoHeading = { level: number; text: string; blockId: string | null; field?: string };
+export type SeoImage = { src: string; alt: string | null; blockId: string | null; field?: string };
 
 /** What the analysis read from the page's HTML. */
 export type SeoFacts = {
@@ -31,7 +31,7 @@ export type SeoFacts = {
 export type SeoStatus = "good" | "improve" | "problem";
 
 /** Where a check can be fixed: an SEO field of the page, a block, or the focus keyword. */
-export type SeoTarget = { kind: "seo"; field: "title" | "description" | "image" | "noindex" } | { kind: "block"; blockId: string } | { kind: "keyword" };
+export type SeoTarget = { kind: "seo"; field: "title" | "description" | "image" | "noindex" } | { kind: "block"; blockId: string; field?: string } | { kind: "keyword" };
 
 export type SeoCheck = {
   id: string;
@@ -179,10 +179,10 @@ export function scoreSeo(facts: SeoFacts, keyword: string): SeoReport {
       title: `${h1s.length} Hauptüberschriften (H1)`,
       detail: `Besser ist genau eine. Gefunden: ${h1s.map((h) => `„${h.text}“`).join(", ")}.`,
       weight: 10,
-      ...(second.blockId ? { target: { kind: "block", blockId: second.blockId } } : {}),
+      ...(second.blockId ? { target: { kind: "block", blockId: second.blockId, field: second.field } } : {}),
     });
   } else {
-    add({ id: "h1", group: "content", status: "good", title: "Eine Hauptüberschrift (H1)", detail: `„${h1s[0].text}“`, weight: 10, ...(h1s[0].blockId ? { target: { kind: "block", blockId: h1s[0].blockId } } : {}) });
+    add({ id: "h1", group: "content", status: "good", title: "Eine Hauptüberschrift (H1)", detail: `„${h1s[0].text}“`, weight: 10, ...(h1s[0].blockId ? { target: { kind: "block", blockId: h1s[0].blockId, field: h1s[0].field } } : {}) });
   }
 
   const skip = facts.headings.find((h, i) => i > 0 && h.level > facts.headings[i - 1].level + 1);
@@ -195,7 +195,7 @@ export function scoreSeo(facts: SeoFacts, keyword: string): SeoReport {
       title: "Überschriften überspringen eine Ebene",
       detail: `Auf H${before.level} folgt H${skip.level} („${skip.text}“). Eine lückenlose Gliederung hilft Google und Screenreadern.`,
       weight: 4,
-      ...(skip.blockId ? { target: { kind: "block", blockId: skip.blockId } } : {}),
+      ...(skip.blockId ? { target: { kind: "block", blockId: skip.blockId, field: skip.field } } : {}),
     });
   } else if (facts.headings.length > 1) {
     add({ id: "heading-order", group: "content", status: "good", title: "Überschriften sauber gegliedert", detail: `${facts.headings.length} Überschriften ohne Lücken.`, weight: 4 });
@@ -211,7 +211,7 @@ export function scoreSeo(facts: SeoFacts, keyword: string): SeoReport {
 
   const missingAlt = facts.images.filter((img) => img.alt === null);
   if (facts.images.length > 0) {
-    const firstBlock = missingAlt.find((img) => img.blockId)?.blockId;
+    const firstImage = missingAlt.find((img) => img.blockId);
     add(
       missingAlt.length === 0
         ? { id: "alt", group: "content", status: "good", title: "Alle Bilder haben einen Alternativtext", detail: `${facts.images.length} ${facts.images.length === 1 ? "Bild" : "Bilder"}.`, weight: 8 }
@@ -222,7 +222,7 @@ export function scoreSeo(facts: SeoFacts, keyword: string): SeoReport {
             title: `${missingAlt.length} ${missingAlt.length === 1 ? "Bild ohne" : "Bilder ohne"} Alternativtext`,
             detail: "Der Alternativtext beschreibt das Bild für Google-Bildersuche und Screenreader.",
             weight: 8,
-            ...(firstBlock ? { target: { kind: "block", blockId: firstBlock } } : {}),
+            ...(firstImage?.blockId ? { target: { kind: "block", blockId: firstImage.blockId, field: firstImage.field } } : {}),
           },
     );
   }
@@ -246,7 +246,7 @@ export function scoreSeo(facts: SeoFacts, keyword: string): SeoReport {
 
     const inH1 = h1s.some((h) => contains(h.text, phrase));
     const h1Block = h1s[0]?.blockId;
-    add({ id: "kw-h1", group: "keyword", status: inH1 ? "good" : "improve", title: inH1 ? "In der Hauptüberschrift" : "Nicht in der Hauptüberschrift", detail: inH1 ? "Die H1 enthält die Suchphrase." : "Die H1 sollte die Suchphrase enthalten.", weight: 6, ...(h1Block ? { target: { kind: "block", blockId: h1Block } } : {}) });
+    add({ id: "kw-h1", group: "keyword", status: inH1 ? "good" : "improve", title: inH1 ? "In der Hauptüberschrift" : "Nicht in der Hauptüberschrift", detail: inH1 ? "Die H1 enthält die Suchphrase." : "Die H1 sollte die Suchphrase enthalten.", weight: 6, ...(h1Block ? { target: { kind: "block", blockId: h1Block, field: h1s[0].field } } : {}) });
 
     const inIntro = contains(facts.firstParagraph, phrase);
     add({ id: "kw-intro", group: "keyword", status: inIntro ? "good" : "improve", title: inIntro ? "Im ersten Absatz" : "Nicht im ersten Absatz", detail: inIntro ? "Die Suchphrase kommt gleich am Anfang vor." : "Erwähne die Suchphrase früh im Text.", weight: 4 });

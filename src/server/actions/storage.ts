@@ -20,7 +20,7 @@ function refresh() {
 /** Where new uploads go. */
 export async function saveMediaStorage(location: MediaLocation) {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("storage.settings");
     if (!LOCATIONS.includes(location)) throw new Error("Unbekannter Speicherort.");
     if (location === "s3" && !(await siteStorageConfig(ws.site.id))) throw new Error("Richte zuerst den eigenen S3-Speicher ein.");
     if (location === "cms" && !process.env.S3_BUCKET) throw new Error("Der kerncms-Speicher ist auf diesem Server nicht eingerichtet (S3_BUCKET).");
@@ -82,19 +82,22 @@ async function testConfig(config: SiteStorageConfig): Promise<StorageTestResult>
 
 export async function testSiteStorage(input: StorageInput) {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("storage.settings");
     return testConfig(await resolveInput(ws.site.id, input));
   });
 }
 
-export async function saveSiteStorage(input: StorageInput) {
+export async function saveSiteStorage(input: StorageInput, activate = false) {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("storage.settings");
     const config = await resolveInput(ws.site.id, input);
     const test = await testConfig(config);
     if (!test.write) throw new Error(test.message);
     const values = { ...config, secretAccessKey: encrypt(config.secretAccessKey), updatedAt: new Date() };
-    await db.insert(siteStorage).values({ siteId: ws.site.id, ...values }).onConflictDoUpdate({ target: siteStorage.siteId, set: values });
+    await db.transaction(async (tx) => {
+      await tx.insert(siteStorage).values({ siteId: ws.site.id, ...values }).onConflictDoUpdate({ target: siteStorage.siteId, set: values });
+      if (activate) await tx.update(sites).set({ mediaStorage: "s3" }).where(eq(sites.id, ws.site.id));
+    });
     refresh();
     return test;
   });
@@ -102,7 +105,7 @@ export async function saveSiteStorage(input: StorageInput) {
 
 export async function removeSiteStorage() {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("storage.settings");
     if (ws.site.mediaStorage === "s3") throw new Error("Neue Uploads gehen noch in diesen Speicher. Wähle zuerst einen anderen Speicherort.");
     const [inUse] = await db
       .select({ name: media.name })
@@ -119,7 +122,7 @@ export async function removeSiteStorage() {
 /** Moves all (or the given) media files to `target` and rewrites links in content. */
 export async function moveMedia(target: MediaLocation, names?: string[]) {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("storage.move");
     if (!LOCATIONS.includes(target)) throw new Error("Unbekannter Speicherort.");
     const result = await withSiteLock(ws.site.id, () =>
       migrateMedia(ws.site, ws.dir, ws.config, target, { name: ws.user.name, email: ws.user.email }, names),

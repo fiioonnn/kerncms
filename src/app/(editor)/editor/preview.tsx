@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Monitor, RotateCw, Smartphone, Tablet } from "lucide-react";
+import { MoveHorizontal, Monitor, RotateCw, Smartphone, Tablet } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
@@ -25,10 +25,11 @@ export const devices = [
   { value: "desktop", label: "Desktop", icon: Monitor, width: undefined },
   { value: "tablet", label: "Tablet", icon: Tablet, width: 820 },
   { value: "mobile", label: "Smartphone", icon: Smartphone, width: 390 },
+  { value: "custom", label: "Eigene Breite", icon: MoveHorizontal, width: undefined },
 ];
 
 /** An editor tab without any input for this long ends itself; the preview stops once no active editor is left. */
-export const EDITOR_IDLE_MS = 5 * 60_000;
+export const EDITOR_IDLE_MS = 30 * 60_000;
 const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus"] as const;
 
 /**
@@ -239,8 +240,9 @@ export function PreviewLoader({
   );
 }
 
-/** The site preview in an iframe, full width on desktop or framed at the device width. */
+/** The site preview in an iframe, centered at the selected viewport width. */
 export function PreviewFrame({
+  initialWidth = 640,
   src,
   device,
   fluid,
@@ -249,6 +251,7 @@ export function PreviewFrame({
   children,
 }: {
   src: string | null;
+  initialWidth?: number;
   device: string;
   /** Small screens: always full width. */
   fluid: boolean;
@@ -256,17 +259,72 @@ export function PreviewFrame({
   onLoad: () => void;
   children?: React.ReactNode;
 }) {
-  const width = fluid ? undefined : devices.find((d) => d.value === device)?.width;
+  const area = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [available, setAvailable] = useState(0);
+  const [customWidth, setCustomWidth] = useState(initialWidth);
+  const custom = !fluid && device === "custom";
+  const max = Math.max(1, available - 48);
+  const min = Math.min(320, max);
+  const clamp = (value: number) => Math.round(Math.max(min, Math.min(max, value)));
+  const width = fluid ? undefined : custom ? clamp(customWidth) : devices.find(d => d.value === device)?.width;
+
+  useEffect(() => {
+    const element = area.current!;
+    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <main className={cn("relative flex min-w-0 flex-1 justify-center overflow-hidden bg-subtle", width && "p-6")}>
-      <div
-        className={cn(
-          "h-full w-full overflow-hidden bg-surface",
-          width && "rounded-[1.75rem] border-[6px] border-foreground/90 shadow-popover",
-        )}
-        style={width ? { maxWidth: width + 12 } : undefined}
-      >
-        {src && <iframe ref={frameRef} src={src} title="Vorschau der Seite" onLoad={onLoad} className="block size-full border-0" />}
+    <main
+      ref={area}
+      className="relative flex min-w-0 flex-1 justify-center overflow-hidden bg-subtle"
+      onWheel={event => {
+        if (!src || event.ctrlKey || !event.deltaY) return;
+        const frame = event.currentTarget.querySelector("iframe");
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1;
+        frame?.contentWindow?.postMessage({ source: "kern-editor", type: "scrollBy", delta: event.deltaY * unit }, new URL(src).origin);
+      }}
+    >
+      <div className="relative h-full w-full bg-surface" style={{ maxWidth: width }}>
+        {src && <iframe ref={frameRef} src={src} title="Vorschau der Seite" onLoad={onLoad}
+          className={cn("block size-full border-0", dragging && "pointer-events-none")} />}
+        {custom && ([-1, 1] as const).map(side => (
+          <div
+            key={side}
+            role="slider"
+            tabIndex={0}
+            aria-label={side === -1 ? "Breite links anpassen" : "Breite rechts anpassen"}
+            aria-valuemin={min}
+            aria-valuemax={max}
+            aria-valuenow={width}
+            aria-valuetext={width + " Pixel"}
+            className={cn("group absolute inset-y-0 flex w-6 cursor-ew-resize touch-none items-center justify-center select-none focus-visible:outline-accent", side === -1 ? "right-full" : "left-full")}
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              drag.current = { x: event.clientX, width: clamp(customWidth) };
+              setDragging(true);
+            }}
+            onPointerMove={event => {
+              if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              setCustomWidth(clamp(drag.current.width + side * 2 * (event.clientX - drag.current.x)));
+            }}
+            onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
+            onKeyDown={event => {
+              const step = event.shiftKey ? 50 : 10;
+              const next = { ArrowRight: clamp(customWidth) + step, ArrowLeft: clamp(customWidth) - step, Home: min, End: max };
+              if (!Object.hasOwn(next, event.key)) return;
+              event.preventDefault();
+              setCustomWidth(clamp(next[event.key as keyof typeof next]));
+            }}
+          >
+            <span className="h-12 w-1 rounded-full bg-muted/40 group-hover:bg-accent group-focus-visible:bg-accent" />
+          </div>
+        ))}
+        {custom && <output className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg border border-border bg-surface px-2 py-1 text-xs whitespace-nowrap tabular-nums shadow-card">{width} px</output>}
       </div>
       {children}
     </main>

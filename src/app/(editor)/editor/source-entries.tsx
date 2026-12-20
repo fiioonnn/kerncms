@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ArrowUpRight, ChevronDown, ChevronUp, Eye, EyeOff, Loader2, Plus } from "lucide-react";
 import { Fields } from "@/components/kern/field-renderer";
-import { useKern } from "@/components/kern/kern-provider";
+import { useCan, useKern } from "@/components/kern/kern-provider";
 import { entryTitle, formatFieldValue } from "@/components/collections/format";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/overlay";
@@ -37,18 +37,37 @@ function arrange(entries: Entry[], order: string[]) {
  */
 export function SourceEntries({
   collection,
+  returnParams, resumeScroll, standalone, entryId, onEntry,
   value,
   onChange,
   canEdit,
 }: {
   collection: CollectionDef;
-  value: unknown;
-  onChange: (value: BlockEntries | null) => void;
-  canEdit: boolean;
+  returnParams: string;
+  resumeScroll?: number;
+  standalone?: boolean;
+  entryId?: string | null;
+  onEntry: (id: string | null) => void;
+  value?: unknown;
+  onChange?: (value: BlockEntries | null) => void;
+  canEdit?: boolean;
 }) {
+  const container = useRef<HTMLDivElement>(null);
+  const initialScroll = useRef(resumeScroll);
+  const canCreate = useCan("entries.create");
+  const editEntries = useCan("entries.edit");
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (entries && initialScroll.current) {
+      const area = container.current?.closest<HTMLElement>(".overflow-y-auto");
+      if (area) area.scrollTop = initialScroll.current;
+      initialScroll.current = 0;
+    }
+    if (!standalone || !entryId || !entries) return;
+    const frame = requestAnimationFrame(() => document.getElementById("collection-entry-" + entryId)?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [standalone, entryId, entries]);
   const selection = readSelection(value);
   const list = entries ? arrange(entries, selection.order) : [];
   const sortField = collection.sort ? collection.fields.find((f) => f.name === collection.sort!.field) : null;
@@ -66,7 +85,7 @@ export function SourceEntries({
   }, [collection.key]);
 
   function update(next: BlockEntries) {
-    onChange(next.order.length || next.hidden.length ? next : null);
+    onChange?.(next.order.length || next.hidden.length ? next : null);
   }
 
   function move(index: number, delta: number) {
@@ -84,12 +103,15 @@ export function SourceEntries({
 
   const subtitle = (entry: Entry) =>
     collection.listFields
+      .filter(name => collection.fields.find(f => f.name === name)?.type !== "boolean")
       .map((name) => formatFieldValue(collection.fields.find((f) => f.name === name), entry.values[name]))
       .filter(Boolean)
       .join(" · ");
 
   return (
-    <div role="group" aria-label={collection.label} className="flex flex-col gap-2">
+    <div role="group" aria-label={collection.label} className={cn("flex flex-col gap-2", standalone && "min-h-0 flex-1")}>
+      <div ref={container} className={cn("flex flex-col gap-2", standalone && "min-h-0 flex-1 overflow-y-auto px-3 pb-3")}>
+      {!standalone && <>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-[15px] font-medium">
           {collection.label}
@@ -107,12 +129,13 @@ export function SourceEntries({
       </div>
       <p className="text-sm text-muted">
         {selection.order.length > 0
-          ? "Eigene Reihenfolge für diesen Block. Neue Einträge kommen ans Ende."
+          ? "Eigene Reihenfolge für diesen Seitenbereich. Neue Einträge kommen ans Ende."
           : sortField
             ? `Sortiert nach ${sortField.label}${collection.sort!.desc ? " (neueste zuerst)" : ""}. Neue Einträge ordnen sich selbst ein.`
             : "Neue Einträge erscheinen hier automatisch."}
       </p>
 
+      </>}
       {loadError && <p className="text-sm text-danger">{loadError}</p>}
       {!entries && !loadError && (
         <div className="flex flex-col gap-2">
@@ -125,26 +148,27 @@ export function SourceEntries({
       <div className="flex flex-col gap-2">
         {list.map((entry, index) => {
           const hidden = selection.hidden.includes(entry.id);
-          const isOpen = open === entry.id;
+          const isOpen = standalone && entryId === entry.id;
           const sub = subtitle(entry);
           return (
-            <div key={entry.id} className={cn("rounded-xl border bg-surface", isOpen ? "border-border-strong" : "border-border")}>
+            <div key={entry.id} id={standalone ? "collection-entry-" + entry.id : undefined} className={cn("rounded-xl transition-colors", isOpen ? "bg-accent-soft ring-1 ring-accent/15" : "bg-surface hover:bg-subtle")}>
               <div className="flex items-center gap-1 py-1 pr-1 pl-1">
                 <button
                   type="button"
-                  aria-expanded={isOpen}
-                  onClick={() => setOpen(isOpen ? null : entry.id)}
+                  aria-expanded={standalone ? isOpen : undefined}
+                  onClick={() => onEntry(isOpen ? null : entry.id)}
                   className={cn(
-                    "flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                    "relative flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent",
                     hidden && "opacity-50",
                   )}
                 >
-                  <span className={cn("truncate text-[15px] font-medium", hidden && "line-through")}>{entryTitle(collection, entry.values, entry.id)}</span>
-                  {sub && <span className="truncate text-sm text-muted">{sub}</span>}
+                  {standalone && <ChevronDown aria-hidden className={cn("absolute right-2 size-4 text-muted", isOpen && "rotate-180")} />}
+                  <span className={cn("mr-7 truncate text-[15px] font-medium", hidden && "line-through")}>{entryTitle(collection, entry.values, entry.id)}</span>
+                  {sub && <span className="mr-7 truncate text-sm text-muted">{sub}</span>}
                 </button>
                 {canEdit && (
                   <>
-                    <Tooltip label={hidden ? "Einblenden" : "In diesem Block ausblenden"}>
+                    <Tooltip label={hidden ? "Einblenden" : "In diesem Seitenbereich ausblenden"}>
                       <Button variant="ghost" size="icon" className="size-9" aria-label={hidden ? "Einblenden" : "Ausblenden"} aria-pressed={hidden} onClick={() => toggleHidden(entry.id)}>
                         {hidden ? <EyeOff /> : <Eye />}
                       </Button>
@@ -166,7 +190,7 @@ export function SourceEntries({
                 <EntryEditor
                   collection={collection}
                   entry={entry}
-                  canEdit={canEdit}
+                  canEdit={editEntries}
                   onSaved={(values) => setEntries((all) => all?.map((e) => (e.id === entry.id ? { ...e, values } : e)) ?? null)}
                 />
               )}
@@ -175,18 +199,30 @@ export function SourceEntries({
         })}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {canEdit && (
+      </div>
+      <div className={cn("flex items-center gap-2", standalone ? "border-t border-border p-4" : "pt-2")}>
+        {canCreate && (
           // Full navigations, so the editor can warn about unsaved changes.
-          <a href={`/collections/${collection.key}/new`} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+          <a href={`/collections/${collection.key}/new`} onClick={event => {
+            const params = new URLSearchParams(returnParams);
+            params.set("collection", collection.key);
+            params.set("sidebar", String(container.current?.closest(".overflow-y-auto")?.scrollTop ?? 0));
+            const width = document.querySelector('iframe[title="Vorschau der Seite"]')?.clientWidth;
+            if (width) params.set("width", String(width));
+            event.currentTarget.search = new URLSearchParams({ editor: params.toString() }).toString();
+          }} className={buttonStyles({ className: "min-w-0 flex-1 px-2" })}>
             <Plus />
-            {collection.singular} anlegen
+            <span className="truncate">{collection.singular} anlegen</span>
           </a>
         )}
-        <a href={`/collections/${collection.key}`} className={buttonStyles({ variant: "ghost", size: "sm" })}>
-          Alle {collection.label}
-          <ArrowUpRight />
-        </a>
+        <Tooltip label={`Alle ${collection.label}`}>
+          <a href={`/collections/${collection.key}`} aria-label={`Alle ${collection.label}`}
+            className={buttonStyles({ variant: "secondary", size: canCreate ? "icon" : "md", className: canCreate ? undefined : "w-full" })}>
+            {!canCreate && <>Alle {collection.label}</>}
+            <ArrowUpRight />
+          </a>
+        </Tooltip>
+
       </div>
     </div>
   );
@@ -226,14 +262,14 @@ function EntryEditor({
 
   return (
     <div className="flex flex-col gap-5 border-t border-border p-4">
-      <Fields
+      <div inert={!canEdit} className="contents"><Fields
         fields={collection.fields}
         values={values}
         onChange={(name, v) => setValues((prev) => ({ ...prev, [name]: v }))}
         errors={errors}
         marks={config.marks}
         compact
-      />
+      /></div>
       {canEdit && (
         <div className="flex items-center justify-end gap-2">
           {dirty && (

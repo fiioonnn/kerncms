@@ -4,12 +4,14 @@ import { cn } from "@/lib/utils";
 /* Building blocks for the settings page: sections made of label/control rows. */
 
 export function SettingsSection({
+  id,
   title,
   description,
   action,
   tone,
   children,
 }: {
+  id?: string;
   title: string;
   description?: string;
   action?: React.ReactNode;
@@ -17,9 +19,9 @@ export function SettingsSection({
   children: React.ReactNode;
 }) {
   return (
-    <section
+    <section id={id}
       className={cn(
-        "overflow-hidden rounded-2xl border bg-surface shadow-card",
+        "scroll-mt-24 overflow-hidden rounded-2xl border bg-surface shadow-card",
         tone === "danger" ? "border-danger/30" : "border-border",
       )}
     >
@@ -45,6 +47,7 @@ export function SettingsSection({
  * `stacked` puts wide controls (tables, code) below the label.
  */
 export function SettingsRow({
+  id,
   label,
   description,
   icon: Icon,
@@ -53,6 +56,7 @@ export function SettingsRow({
   compact,
   children,
 }: {
+  id?: string;
   label: string;
   description?: React.ReactNode;
   icon?: LucideIcon;
@@ -64,14 +68,14 @@ export function SettingsRow({
 }) {
   const LabelTag = htmlFor ? "label" : "span";
   return (
-    <div
+    <div id={id}
       className={cn(
         "flex flex-col gap-4 px-6 py-5",
         compact && "md:flex-row md:items-center md:justify-between md:gap-10",
         !stacked && !compact && "md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] md:items-center md:gap-10",
       )}
     >
-      <div className="flex min-w-0 items-start gap-4">
+      <div className="flex min-w-0 items-start gap-4 md:self-start">
         {Icon && (
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted">
             <Icon className="size-5" strokeWidth={1.75} />

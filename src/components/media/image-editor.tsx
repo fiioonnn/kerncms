@@ -1,5 +1,7 @@
 "use client";
 
+import { useCan } from "@/components/kern/kern-provider";
+
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useId, useRef, useState, useTransition } from "react";
 import {
@@ -7,14 +9,16 @@ import {
   Copy,
   Crop,
   Crosshair,
+  ImageIcon,
+  Info,
   FlipHorizontal2,
   FlipVertical2,
   Loader2,
-  MoreHorizontal,
   Redo2,
   Replace,
   RotateCcw,
   RotateCw,
+  Save,
   Settings2,
   SlidersHorizontal,
   Sparkles,
@@ -28,7 +32,7 @@ import {
 import { formatBytes } from "@/components/actions/common";
 import { reloadMedia } from "@/components/kern/use-media";
 import { Button, buttonStyles } from "@/components/ui/button";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/overlay";
 import { Select } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
@@ -106,10 +110,18 @@ const maxWidths = [
   { label: "800 px", value: "800" },
 ];
 
-type Tool = "crop" | "adjust" | "filter" | "focus" | "output";
+const formats = [
+  { label: "Original", ratio: 0 },
+  { label: "Quadrat", ratio: 1 },
+  { label: "Hochformat", ratio: 3 / 4 },
+  { label: "Banner", ratio: 16 / 9 },
+];
+
+type Tool = "details" | "crop" | "adjust" | "filter" | "focus" | "output";
 
 const tools: { id: Tool; label: string; icon: LucideIcon }[] = [
-  { id: "crop", label: "Zuschneiden", icon: Crop },
+  { id: "details", label: "Details", icon: Info },
+  { id: "crop", label: "Crop", icon: Crop },
   { id: "adjust", label: "Anpassen", icon: SlidersHorizontal },
   { id: "filter", label: "Filter", icon: Sparkles },
   { id: "focus", label: "Fokus", icon: Crosshair },
@@ -191,20 +203,60 @@ export function ImageEditor({
   open,
   onOpenChange,
   onSaved,
+  details,
+  detailActions,
+  deleteAction,
+  startWithDetails = false,
 }: {
+  details?: React.ReactNode;
+  detailActions?: React.ReactNode;
+  deleteAction?: React.ReactNode;
+  startWithDetails?: boolean;
   item: MediaItem;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Called with the saved file (the same one, or the new copy). */
   onSaved?: (item: MediaItem) => void;
 }) {
-  const [tool, setTool] = useState<Tool>("crop");
+  const firstTool = details && startWithDetails ? "details" : "crop";
+  const [tool, setTool] = useState<Tool>(firstTool);
   const [history, setHistory] = useState<EditState[]>([initialState]);
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState<EditState>(initialState);
   const [compare, setCompare] = useState(false);
-  const [zoom, setZoom] = useState(100);
+  const [zoom, changeZoom] = useState(100);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ id: number; x: number; y: number; start: typeof pan } | null>(null);
+  const moved = useRef(false);
+  const extra = Math.max(0, (zoom - 100) / 200);
+
+  function setZoom(value: number) {
+    if (value <= 100) setPan({ x: 0, y: 0 });
+    changeZoom(value);
+  }
+
+  function startPan(e: React.PointerEvent<HTMLDivElement>) {
+    if (!e.isPrimary || e.button !== 0) return;
+    moved.current = false;
+    if (!extra) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: pan };
+  }
+
+  function movePan(e: React.PointerEvent<HTMLDivElement>) {
+    const origin = drag.current;
+    if (!extra || origin?.id !== e.pointerId) return;
+    const dx = e.clientX - origin.x;
+    const dy = e.clientY - origin.y;
+    if (!moved.current && Math.hypot(dx, dy) < 4) return;
+    moved.current = true;
+    setPan({
+      x: clamp(origin.start.x + dx / (e.currentTarget.offsetWidth * extra), -1, 1),
+      y: clamp(origin.start.y + dy / (e.currentTarget.offsetHeight * extra), -1, 1),
+    });
+  }
   const [dragging, setDragging] = useState(false);
+  const [formatPreview, setFormatPreview] = useState(formats[0]);
   const [focus, setFocus] = useState({ x: item.focusX, y: item.focusY });
   const [width, setWidth] = useState("original");
   const [quality, setQuality] = useState(85);
@@ -214,6 +266,7 @@ export function ImageEditor({
   const [saving, startSave] = useTransition();
   const [savingFocus, startFocus] = useTransition();
   const stageRef = useRef<HTMLDivElement>(null);
+  const canCopy = useCan("media.upload");
   const warmthId = `warmth-${useId().replace(/:/g, "")}`;
 
   const s = draft;
@@ -244,7 +297,12 @@ export function ImageEditor({
   }
 
   function reset() {
-    commit(initialState);
+    if (hasEdits) commit(initialState);
+    setFocus({ x: item.focusX, y: item.focusY });
+    setWidth("original");
+    setQuality(85);
+    setCompare(false);
+    setFormatPreview(formats[0]);
     setZoom(100);
   }
 
@@ -253,12 +311,13 @@ export function ImageEditor({
     setDraft(initialState);
     setHistory([initialState]);
     setIndex(0);
-    setTool("crop");
+    setTool(firstTool);
     setPanelOpen(true);
     setCompare(false);
     setZoom(100);
     setWidth("original");
     setQuality(85);
+    setFormatPreview(formats[0]);
     setFocus({ x: item.focusX, y: item.focusY });
   }
 
@@ -314,7 +373,7 @@ export function ImageEditor({
   }
 
   function onStageClick(e: React.MouseEvent) {
-    if (tool !== "focus" || !stageRef.current) return;
+    if (moved.current || tool !== "focus" || !stageRef.current) return;
     const box = stageRef.current.getBoundingClientRect();
     setFocus({
       x: Math.round(clamp(((e.clientX - box.left) / box.width) * 100, 0, 100)),
@@ -375,6 +434,7 @@ export function ImageEditor({
     });
   }
 
+  const showActions = tool !== "details";
   const imageFilter = compare ? undefined : previewFilter(s, warmthId);
   const warmth = warmthOf(s);
   const imageTransform = `translate(-50%, -50%) scale(${shown.flipX ? -1 : 1}, ${shown.flipY ? -1 : 1}) rotate(${shown.rotation}deg)`;
@@ -393,7 +453,7 @@ export function ImageEditor({
 
           {/* Header */}
           <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border px-3 lg:gap-3 lg:px-4">
-            <div className="flex min-w-0 flex-1 flex-col leading-tight lg:flex-none">
+            <div className="flex min-w-0 flex-1 flex-col leading-tight">
               <BaseDialog.Title className="truncate text-base font-semibold">{item.name}</BaseDialog.Title>
               <BaseDialog.Description className="truncate text-sm text-muted">
                 {formatBytes(item.size)}
@@ -401,106 +461,87 @@ export function ImageEditor({
               </BaseDialog.Description>
             </div>
 
-            <div className="mx-auto hidden items-center gap-1 lg:flex">
-              <Tooltip label="Rückgängig">
-                <Button variant="ghost" size="icon" aria-label="Rückgängig" disabled={index === 0} onClick={undo}>
-                  <Undo2 strokeWidth={1.75} />
-                </Button>
-              </Tooltip>
-              <Tooltip label="Wiederholen">
-                <Button variant="ghost" size="icon" aria-label="Wiederholen" disabled={index >= history.length - 1} onClick={redo}>
-                  <Redo2 strokeWidth={1.75} />
-                </Button>
-              </Tooltip>
-              <span className="mx-2 h-8 w-px bg-border" />
-              <Tooltip label="Gedrückt halten für das Original">
-                <Button
-                  variant="ghost"
-                  aria-label="Vorher/Nachher"
-                  onPointerDown={() => setCompare(true)}
-                  onPointerUp={() => setCompare(false)}
-                  onPointerLeave={() => setCompare(false)}
-                  className={cn(compare && "bg-subtle")}
-                >
-                  <SplitSquareHorizontal strokeWidth={1.75} />
-                  Vorher / Nachher
-                </Button>
-              </Tooltip>
-            </div>
+            {!showActions && detailActions}
+            {showActions && (
+              <>
+                <div className="mr-auto hidden shrink-0 items-center gap-1 lg:flex">
+                  <Tooltip label="Rückgängig">
+                    <Button variant="ghost" size="icon" aria-label="Rückgängig" disabled={index === 0} onClick={undo}>
+                      <Undo2 strokeWidth={1.75} />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip label="Wiederholen">
+                    <Button variant="ghost" size="icon" aria-label="Wiederholen" disabled={index >= history.length - 1} onClick={redo}>
+                      <Redo2 strokeWidth={1.75} />
+                    </Button>
+                  </Tooltip>
+                  <span className="mx-2 h-6 w-px bg-border" />
+                  <Tooltip label="Vorher/Nachher – für das Original gedrückt halten">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Vorher/Nachher"
+                      onPointerDown={() => setCompare(true)}
+                      onPointerUp={() => setCompare(false)}
+                      onPointerLeave={() => setCompare(false)}
+                      onPointerCancel={() => setCompare(false)}
+                      onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") setCompare(true); }}
+                      onKeyUp={() => setCompare(false)}
+                      onBlur={() => setCompare(false)}
+                      className={cn(compare && "bg-subtle")}
+                    >
+                      <SplitSquareHorizontal strokeWidth={1.75} />
+                    </Button>
+                  </Tooltip>
+                </div>
 
-            <Button variant="ghost" onClick={reset} disabled={!hasEdits || saving} className="max-lg:hidden">
-              Zurücksetzen
-            </Button>
-            <Button variant="secondary" onClick={close} disabled={saving} className="max-lg:hidden">
-              Abbrechen
-            </Button>
-
-            {/* Compact header: secondary actions live in a menu */}
-            <Menu>
-              <Tooltip label="Weitere Aktionen">
-                <MenuTrigger
-                  aria-label="Weitere Aktionen"
-                  className={buttonStyles({ variant: "ghost", size: "icon", className: "data-popup-open:bg-subtle lg:hidden" })}
-                >
-                  <MoreHorizontal strokeWidth={1.75} />
-                </MenuTrigger>
-              </Tooltip>
-              <MenuContent>
-                <MenuItem icon={Undo2} disabled={index === 0} onClick={undo} closeOnClick={false}>
-                  Rückgängig
-                </MenuItem>
-                <MenuItem icon={Redo2} disabled={index >= history.length - 1} onClick={redo} closeOnClick={false}>
-                  Wiederholen
-                </MenuItem>
-                <MenuItem icon={SplitSquareHorizontal} onClick={() => setCompare((c) => !c)}>
-                  {compare ? "Bearbeitung anzeigen" : "Original anzeigen"}
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem icon={RotateCcw} disabled={!hasEdits} onClick={reset}>
-                  Zurücksetzen
-                </MenuItem>
-                <MenuItem icon={X} onClick={close}>
-                  Abbrechen
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-
-            <Menu>
-              <MenuTrigger
-                disabled={saving || (!hasEdits && !outputChanged && !focusChanged)}
-                className={buttonStyles({ className: "data-popup-open:bg-accent-hover" })}
-              >
-                {saving && <Loader2 className="animate-spin" />}
-                Speichern
-                <ChevronDown className="size-4" />
-              </MenuTrigger>
-              <MenuContent className="w-72">
-                <MenuItem icon={Replace} onClick={() => save("replace")} className="h-auto py-2.5">
-                  <span className="flex flex-col">
-                    <span>Ersetzen</span>
-                    <span className="text-sm text-muted">Überall, wo das Bild verwendet wird</span>
-                  </span>
-                </MenuItem>
-                <MenuItem icon={Copy} onClick={() => save("copy")} className="h-auto py-2.5">
-                  <span className="flex flex-col">
-                    <span>Als Kopie speichern</span>
-                    <span className="text-sm text-muted">Das Original bleibt unverändert</span>
-                  </span>
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-            <BaseDialog.Close aria-label="Schließen" disabled={saving} className={buttonStyles({ variant: "ghost", size: "icon" })}>
-              <X strokeWidth={1.75} />
-            </BaseDialog.Close>
+                <Tooltip label="Zurücksetzen">
+                  <Button variant="ghost" size="icon" aria-label="Zurücksetzen" onClick={reset}
+                    disabled={saving || (!hasEdits && !outputChanged && !focusChanged && zoom === 100)}>
+                    <RotateCcw strokeWidth={1.75} />
+                  </Button>
+                </Tooltip>
+                {deleteAction}
+                <Menu>
+                  <MenuTrigger
+                    disabled={saving || (!hasEdits && !outputChanged && !focusChanged)}
+                    className={buttonStyles({ className: "max-sm:gap-2 max-sm:px-3 data-popup-open:bg-accent-hover" })}
+                  >
+                    {saving ? <Loader2 className="animate-spin" /> : <Save strokeWidth={1.75} className="max-sm:hidden" />}
+                    Speichern
+                    <ChevronDown className="size-4" />
+                  </MenuTrigger>
+                  <MenuContent className="w-72">
+                    <MenuItem icon={Replace} onClick={() => save("replace")} className="h-auto py-2.5">
+                      <span className="flex flex-col">
+                        <span>Ersetzen</span>
+                        <span className="text-sm text-muted">An allen Stellen ersetzen</span>
+                      </span>
+                    </MenuItem>
+                    {canCopy && <MenuItem icon={Copy} onClick={() => save("copy")} className="h-auto py-2.5">
+                      <span className="flex flex-col">
+                        <span>Als Kopie speichern</span>
+                        <span className="text-sm text-muted">Original bleibt erhalten</span>
+                      </span>
+                    </MenuItem>}
+                  </MenuContent>
+                </Menu>
+              </>
+            )}
+            <Tooltip label="Schließen">
+              <BaseDialog.Close aria-label="Schließen" disabled={saving} className={buttonStyles({ variant: "ghost", size: "icon" })}>
+                <X strokeWidth={1.75} />
+              </BaseDialog.Close>
+            </Tooltip>
           </header>
 
           <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
             {/* Tool rail: left column on desktop, bottom bar below lg */}
             <nav
               aria-label="Werkzeuge"
-              className="order-last flex shrink-0 gap-1 border-t border-border p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] lg:order-none lg:w-24 lg:flex-col lg:border-t-0 lg:border-r lg:p-2"
+              className="order-last flex shrink-0 gap-1 overflow-auto border-t border-border p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] lg:order-none lg:w-24 lg:flex-col lg:border-t-0 lg:border-r lg:p-2"
             >
-              {tools.map((t) => (
+              {tools.filter((t) => t.id !== "details" || details).map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -508,12 +549,12 @@ export function ImageEditor({
                   aria-controls="image-editor-panel"
                   onClick={() => selectTool(t.id)}
                   className={cn(
-                    "flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-2 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 lg:flex-none lg:gap-1.5 lg:py-3",
+                    "flex min-w-16 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-2 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 lg:flex-none lg:gap-1.5 lg:py-3",
                     tool === t.id ? "bg-accent-soft text-accent" : "text-muted hover:bg-subtle hover:text-foreground",
                   )}
                 >
                   <t.icon className="size-5" strokeWidth={1.75} />
-                  {t.label}
+                  <span className="max-w-full truncate">{t.label}</span>
                 </button>
               ))}
             </nav>
@@ -526,11 +567,16 @@ export function ImageEditor({
                   ref={stageRef}
                   data-crop-stage
                   onClick={onStageClick}
-                  className={cn("relative transition-transform duration-200", tool === "focus" && "cursor-crosshair")}
+                  onPointerDown={startPan}
+                  onPointerMove={movePan}
+                  onLostPointerCapture={(e) => {
+                    if (drag.current?.id === e.pointerId) drag.current = null;
+                  }}
+                  className={cn("relative", extra ? "touch-none cursor-grab active:cursor-grabbing" : tool === "focus" && "cursor-crosshair")}
                   style={{
                     aspectRatio: String(stageRatio),
                     width: `min(100cqw, ${stageRatio * 100}cqh)`,
-                    transform: zoom !== 100 ? `scale(${zoom / 100})` : undefined,
+                    transform: `translate(${pan.x * extra * 100}%, ${pan.y * extra * 100}%) scale(${zoom / 100})`,
                   }}
                 >
                   <div className="absolute inset-0 overflow-hidden">
@@ -558,9 +604,10 @@ export function ImageEditor({
                   {/* Crop overlay */}
                   {tool === "crop" && !compare && (
                     <div
-                      onPointerDown={(e) => startCropDrag("move", e)}
+                      onPointerDown={extra ? undefined : (e) => startCropDrag("move", e)}
                       className={cn(
-                        "absolute cursor-move touch-none border-2 border-white shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]",
+                        extra ? "cursor-grab active:cursor-grabbing" : "cursor-move",
+                        "absolute touch-none border-2 border-white shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]",
                         !dragging && "transition-[left,top,width,height] duration-200",
                       )}
                       style={{ left: `${crop.left}%`, top: `${crop.top}%`, width: `${crop.width}%`, height: `${crop.height}%` }}
@@ -628,12 +675,19 @@ export function ImageEditor({
 
               {/* Stage footer: zoom */}
               <div className="flex h-11 shrink-0 items-center justify-center gap-1 border-t border-white/10 text-sm text-white/80 lg:h-12">
+                {showActions && (
+                  <div className="flex lg:hidden [&_button]:size-9 [&_button]:rounded-lg [&_button]:hover:bg-white/10 [&_button]:disabled:opacity-40 [&_svg]:mx-auto [&_svg]:size-4">
+                    <button type="button" aria-label="Rückgängig" disabled={index === 0} onClick={undo}><Undo2 /></button>
+                    <button type="button" aria-label="Wiederholen" disabled={index >= history.length - 1} onClick={redo}><Redo2 /></button>
+                    <button type="button" aria-label="Original anzeigen" aria-pressed={compare} onClick={() => setCompare(!compare)}><SplitSquareHorizontal /></button>
+                  </div>
+                )}
                 <Tooltip label="Verkleinern" side="top">
                   <button
                     type="button"
                     aria-label="Verkleinern"
                     disabled={zoom <= 50}
-                    onClick={() => setZoom((z) => Math.max(50, z - 25))}
+                    onClick={() => setZoom(Math.max(50, zoom - 25))}
                     className="flex size-9 items-center justify-center rounded-lg hover:bg-white/10 disabled:opacity-40"
                   >
                     <ZoomOut className="size-[18px]" />
@@ -647,7 +701,7 @@ export function ImageEditor({
                     type="button"
                     aria-label="Vergrößern"
                     disabled={zoom >= 200}
-                    onClick={() => setZoom((z) => Math.min(200, z + 25))}
+                    onClick={() => setZoom(Math.min(200, zoom + 25))}
                     className="flex size-9 items-center justify-center rounded-lg hover:bg-white/10 disabled:opacity-40"
                   >
                     <ZoomIn className="size-[18px]" />
@@ -666,8 +720,9 @@ export function ImageEditor({
               )}
             >
               <span aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border-strong lg:hidden" />
+              {tool === "details" && <Panel title="Details">{details}</Panel>}
               {tool === "crop" && (
-                <Panel title="Zuschneiden" hint="An Ecken und Kanten ziehen, um die Größe zu ändern. Den Rahmen selbst zum Verschieben ziehen.">
+                <Panel title="Crop" hint="An Ecken und Kanten ziehen, um die Größe zu ändern. Den Rahmen selbst zum Verschieben ziehen.">
                   <div className="flex flex-col gap-2">
                     <span className="text-[15px] font-medium">Seitenverhältnis</span>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -757,28 +812,32 @@ export function ImageEditor({
                       {focus.x} % · {focus.y} %
                     </span>
                   </div>
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[15px] font-medium">So wird es zugeschnitten</span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { label: "Quadrat", ratio: "aspect-square" },
-                        { label: "Hochformat", ratio: "aspect-[3/4]" },
-                        { label: "Banner", ratio: "aspect-[16/9]" },
-                      ].map((p) => (
-                        <div key={p.label} className="flex flex-col gap-1">
-                          {/* eslint-disable-next-line @next/next/no-img-element -- crop preview */}
-                          <img
-                            src={item.src}
-                            alt=""
-                            draggable={false}
-                            className={cn("w-full rounded-lg object-cover", p.ratio)}
-                            style={{ objectPosition: `${focus.x}% ${focus.y}%` }}
-                          />
-                          <span className="text-xs text-muted">{p.label}</span>
-                        </div>
+                  <fieldset className="min-w-0">
+                    <legend className="mb-2 text-[15px] font-medium">Formatvorschau</legend>
+                    <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-4">
+                      {formats.map((format) => (
+                        <button key={format.label} type="button" aria-pressed={formatPreview === format}
+                          onClick={() => setFormatPreview(format)}
+                          className="flex flex-col items-center gap-1 rounded-xl border border-border py-2 text-[11px] font-medium text-muted hover:bg-subtle focus-visible:outline-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent">
+                          <span className="grid h-7 place-items-center" aria-hidden>
+                            {format.ratio ? (
+                              <span className="rounded-[3px] border-[1.5px] border-current bg-current/10"
+                                style={{ aspectRatio: format.ratio, height: format.ratio > 1 ? 15 : 22 }} />
+                            ) : <ImageIcon className="size-6" strokeWidth={1.5} />}
+                          </span>
+                          {format.label}
+                        </button>
                       ))}
                     </div>
-                  </div>
+                  </fieldset>
+                  {formatPreview.ratio > 0 && (
+                    <div className="flex justify-center rounded-xl bg-subtle">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- crop preview */}
+                      <img src={item.src} alt={formatPreview.label} draggable={false}
+                        className="w-full rounded-xl object-cover"
+                        style={{ aspectRatio: formatPreview.ratio, maxWidth: `${180 * formatPreview.ratio}px`, objectPosition: `${focus.x}% ${focus.y}%` }} />
+                    </div>
+                  )}
                   <div className="flex flex-col gap-2">
                     <Button onClick={saveFocus} disabled={!focusChanged || savingFocus}>
                       {savingFocus && <Loader2 className="animate-spin" />}

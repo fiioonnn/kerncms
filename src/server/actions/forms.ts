@@ -13,7 +13,7 @@ import { cmsOrigin } from "../custom-domains";
 import { getForms } from "../queries";
 import { CONNECTION_FILE, readConnection, writeConnection } from "../connection";
 import { commit, withSiteLock } from "../git";
-import { getWorkspace, requireRole } from "../sites";
+import { getWorkspace, requirePermission } from "../sites";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -46,7 +46,7 @@ function cleanRecipients(list: string[]) {
 /** Sends the notification with example values, using the settings as currently entered (saved or not). */
 export async function sendTestFormMail(form: string, input: FormSettingsInput) {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("forms.settings");
     const def = ws.config.forms.find((f) => f.key === form);
     if (!def) throw new Error("Unbekanntes Formular.");
     const recipients = cleanRecipients(input.recipients);
@@ -73,7 +73,7 @@ export async function sendTestFormMail(form: string, input: FormSettingsInput) {
 
 export async function saveFormSettings(form: string, input: FormSettingsInput) {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("forms.settings");
     if (!ws.config.forms.some((f) => f.key === form)) throw new Error("Unbekanntes Formular.");
     const recipients = cleanRecipients(input.recipients);
     if (input.notify && recipients.length === 0) throw new Error("Bitte gib mindestens einen Empfänger an.");
@@ -97,7 +97,7 @@ export async function saveFormSettings(form: string, input: FormSettingsInput) {
 
 export async function resendSubmissionMail(id: string) {
   return run(async () => {
-    const ws = await getWorkspace("editor");
+    const ws = await getWorkspace("forms.resend");
     const [submission] = await db
       .select()
       .from(formSubmissions)
@@ -129,7 +129,7 @@ async function saveConnection(ws: Awaited<ReturnType<typeof getWorkspace>>, publ
 
 export async function writeConnectionFile() {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("settings.embed");
     const connection = await saveConnection(ws, ws.site.publicKey, "Verbindung zu kerncms eingetragen");
     refresh();
     return connection;
@@ -138,7 +138,7 @@ export async function writeConnectionFile() {
 
 export async function rotatePublicKey() {
   return run(async () => {
-    const ws = await getWorkspace("admin");
+    const ws = await getWorkspace("settings.embed");
     const publicKey = `pk_${randomBytes(10).toString("hex")}`;
     await db.update(sites).set({ publicKey }).where(eq(sites.id, ws.site.id));
     // A site that reads kern.public.json gets the new key with the next publish.
@@ -151,7 +151,7 @@ export async function rotatePublicKey() {
 
 export async function saveAllowedOrigins(origins: string[]) {
   return run(async () => {
-    const ctx = await requireRole("admin");
+    const ctx = await requirePermission("settings.embed");
     const clean: string[] = [];
     for (const raw of origins.map((o) => o.trim()).filter(Boolean)) {
       const withScheme = /^https?:\/\//.test(raw) ? raw : `https://${raw}`;

@@ -26,7 +26,7 @@ export function Tooltip({
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner sideOffset={8} side={side} className="z-[70]">
-          <BaseTooltip.Popup className="origin-(--transform-origin) rounded-lg bg-inverse px-2.5 py-1.5 text-sm font-medium text-inverse-foreground transition-[scale,opacity] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-instant:transition-none data-starting-style:scale-95 data-starting-style:opacity-0">
+          <BaseTooltip.Popup className="origin-(--transform-origin) max-w-[min(18rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium text-foreground shadow-popover transition-[scale,opacity] duration-75 data-ending-style:scale-95 data-ending-style:opacity-0 data-instant:transition-none data-starting-style:scale-95 data-starting-style:opacity-0">
             {label}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>
@@ -73,16 +73,18 @@ export function PopoverContent({
 
 /* ---------- Segmented control (single choice) ---------- */
 
-export type SegmentItem = { value: string; label?: string; icon?: LucideIcon };
+export type SegmentItem = { value: string; label?: string; shortLabel?: string; icon?: LucideIcon };
 
 export function SegmentedControl({
   items,
+  compact = false,
   value,
   onValueChange,
   label,
   className,
 }: {
   items: SegmentItem[];
+  compact?: boolean;
   value: string;
   onValueChange: (value: string) => void;
   label: string;
@@ -95,7 +97,7 @@ export function SegmentedControl({
       onValueChange={(next) => {
         if (next.length > 0) onValueChange(next.at(-1) as string);
       }}
-      className={cn("flex rounded-xl border border-border bg-surface p-1", className)}
+      className={cn("flex rounded-xl border border-border bg-surface p-1", compact && "gap-0.5 rounded-xl border-0 bg-subtle p-[3px]", className)}
     >
       {items.map((item) => {
         const control = (
@@ -106,10 +108,12 @@ export function SegmentedControl({
             className={cn(
               "flex h-9 items-center justify-center gap-2 rounded-lg text-[15px] font-medium text-muted transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent data-pressed:bg-subtle data-pressed:text-foreground",
               item.icon && !item.label ? "w-10" : "px-4",
+              compact && "h-7 rounded-lg px-2 text-[13px] transition-all hover:bg-surface/60 data-pressed:bg-surface data-pressed:text-accent data-pressed:shadow-card",
+              compact && item.icon && "w-8 px-0",
             )}
           >
-            {item.icon && <item.icon className="size-[18px]" strokeWidth={1.75} />}
-            {item.label && !item.icon && item.label}
+            {item.icon && <item.icon className={compact ? "size-4" : "size-[18px]"} strokeWidth={1.75} />}
+            {item.label && !item.icon && (compact ? item.shortLabel ?? item.label : item.label)}
           </Toggle>
         );
         return item.icon && item.label ? (

@@ -1,4 +1,5 @@
 import "server-only";
+import { collectionColors, collectionIcons, type FolderAppearance } from "@/lib/collection-appearance";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -463,18 +464,30 @@ const parentsOf = (folder: string) => folder.split("/").map((_, i, all) => all.s
 /** Every folder of a site: created ones plus those that hold files, with their parents. */
 export async function listFolders(siteId: string) {
   const [created, used] = await Promise.all([
-    db.select({ path: mediaFolders.path }).from(mediaFolders).where(eq(mediaFolders.siteId, siteId)),
+    db.select().from(mediaFolders).where(eq(mediaFolders.siteId, siteId)),
     db.selectDistinct({ path: media.folder }).from(media).where(and(eq(media.siteId, siteId), ne(media.folder, ""))),
   ]);
   const all = new Set<string>();
   for (const { path: p } of [...created, ...used]) for (const parent of parentsOf(p)) all.add(parent);
-  return [...all].sort((a, b) => a.localeCompare(b, "de"));
+  const styles = new Map(created.map((f) => [f.path, f]));
+  return [...all].sort((a, b) => a.localeCompare(b, "de")).map((path) => ({
+    path, icon: styles.get(path)?.icon ?? "folder", color: styles.get(path)?.color ?? "Blau",
+  }));
 }
 
-export async function createFolder(siteId: string, folder: string) {
+function checkedAppearance(style?: FolderAppearance) {
+  if (!style) return undefined;
+  if (typeof style.icon !== "string" || typeof style.color !== "string" ||
+      !Object.hasOwn(collectionIcons, style.icon) || !Object.hasOwn(collectionColors, style.color)) {
+    throw new Error("Unbekanntes Symbol oder ungültige Farbe.");
+  }
+  return { icon: style.icon, color: style.color };
+}
+
+export async function createFolder(siteId: string, folder: string, style?: FolderAppearance) {
   const clean = cleanFolder(folder);
   if (!clean) throw new Error("Bitte gib einen Namen ein.");
-  await db.insert(mediaFolders).values({ siteId, path: clean }).onConflictDoNothing();
+  await db.insert(mediaFolders).values({ siteId, path: clean, ...checkedAppearance(style) }).onConflictDoNothing();
   return clean;
 }
 
@@ -495,22 +508,29 @@ const inside = (column: typeof media.folder | typeof mediaFolders.path, folder: 
   or(eq(column, folder), like(column, `${folder.replace(/[\\%_]/g, "\\$&")}/%`));
 
 /** Renames or moves a folder with everything in it ("Team" → "Über uns/Team"). */
-export async function renameFolder(siteId: string, from: string, to: string) {
+export async function renameFolder(siteId: string, from: string, to: string, style?: FolderAppearance) {
   const source = cleanFolder(from);
   const target = cleanFolder(to);
   if (!source || !target) throw new Error("Bitte gib einen Namen ein.");
-  if (target === source) return target;
+  const appearance = checkedAppearance(style);
+  if (target === source) {
+    if (appearance) await db.insert(mediaFolders).values({ siteId, path: target, ...appearance })
+      .onConflictDoUpdate({ target: [mediaFolders.siteId, mediaFolders.path], set: appearance });
+    return target;
+  }
   if (target.startsWith(`${source}/`)) throw new Error("Ein Ordner kann nicht in sich selbst liegen.");
   const swap = (p: string) => target + p.slice(source.length);
   await db.transaction(async (tx) => {
     const files = await tx.select({ name: media.name, folder: media.folder }).from(media).where(and(eq(media.siteId, siteId), inside(media.folder, source)));
     for (const f of files) await tx.update(media).set({ folder: swap(f.folder) }).where(and(eq(media.siteId, siteId), eq(media.name, f.name)));
-    const folders = await tx.select({ path: mediaFolders.path }).from(mediaFolders).where(and(eq(mediaFolders.siteId, siteId), inside(mediaFolders.path, source)));
+    const folders = await tx.select().from(mediaFolders).where(and(eq(mediaFolders.siteId, siteId), inside(mediaFolders.path, source)));
     if (folders.length) {
       await tx.delete(mediaFolders).where(and(eq(mediaFolders.siteId, siteId), inArray(mediaFolders.path, folders.map((f) => f.path))));
     }
-    const paths = new Set([target, ...folders.map((f) => swap(f.path))]);
-    await tx.insert(mediaFolders).values([...paths].map((p) => ({ siteId, path: p }))).onConflictDoNothing();
+    const root = folders.find((f) => f.path === source);
+    await tx.insert(mediaFolders).values({ ...root, siteId, path: target, ...appearance });
+    const children = folders.filter((f) => f.path !== source).map((f) => ({ ...f, path: swap(f.path) }));
+    if (children.length) await tx.insert(mediaFolders).values(children);
   });
   return target;
 }
@@ -527,11 +547,11 @@ export async function deleteFolder(siteId: string, folder: string) {
       const next = f.folder === source ? parent : lift(f.folder);
       await tx.update(media).set({ folder: next }).where(and(eq(media.siteId, siteId), eq(media.name, f.name)));
     }
-    const folders = await tx.select({ path: mediaFolders.path }).from(mediaFolders).where(and(eq(mediaFolders.siteId, siteId), inside(mediaFolders.path, source)));
+    const folders = await tx.select().from(mediaFolders).where(and(eq(mediaFolders.siteId, siteId), inside(mediaFolders.path, source)));
     if (folders.length) {
       await tx.delete(mediaFolders).where(and(eq(mediaFolders.siteId, siteId), inArray(mediaFolders.path, folders.map((f) => f.path))));
     }
-    const kept = folders.map((f) => f.path).filter((p) => p !== source).map(lift).filter(Boolean);
-    if (kept.length) await tx.insert(mediaFolders).values(kept.map((p) => ({ siteId, path: p }))).onConflictDoNothing();
+    const kept = folders.filter((f) => f.path !== source).map((f) => ({ ...f, path: lift(f.path) }));
+    if (kept.length) await tx.insert(mediaFolders).values(kept).onConflictDoNothing();
   });
 }

@@ -1,14 +1,15 @@
 "use client";
 
+import { SettingsActions } from "./settings-actions";
 import { useState, useTransition } from "react";
-import { ArrowRight, Loader2, MoreHorizontal, Pencil, Plus, Search, Trash2, Waypoints } from "lucide-react";
+import { ArrowRight, Loader2, MoreHorizontal, Pencil, Plus, Trash2, Waypoints } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Badge, Card, Table, Td, Th } from "@/components/ui/display";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Description, Field, Input, Label } from "@/components/ui/field";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
-import { SegmentedControl } from "@/components/ui/overlay";
+import { Tooltip, SegmentedControl } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
 import type { Redirect } from "@/lib/kern-types";
 import { saveRedirects } from "@/server/actions/content";
@@ -20,17 +21,11 @@ const types = [
 
 export function Redirects({ initial, file, canEdit }: { initial: Redirect[]; file: string | null; canEdit: boolean }) {
   const [redirects, setRedirects] = useState(initial);
-  const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogKey, setDialogKey] = useState(0);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [, startTransition] = useTransition();
-
-  const q = query.trim().toLowerCase();
-  const filtered = redirects
-    .map((r, index) => ({ ...r, index }))
-    .filter((r) => r.from.toLowerCase().includes(q) || r.to.toLowerCase().includes(q));
 
   function openDialog(index: number | null) {
     setEditing(index);
@@ -60,25 +55,21 @@ export function Redirects({ initial, file, canEdit }: { initial: Redirect[]; fil
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="relative w-full max-w-sm">
-          <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted" strokeWidth={1.75} />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Weiterleitungen durchsuchen" placeholder="Weiterleitungen durchsuchen" className="pl-11" />
-        </div>
+      <SettingsActions>
         {canEdit && (
-          <Button onClick={() => openDialog(null)}>
+          <Button aria-label="Neue Weiterleitung" id="new-redirect" onClick={() => openDialog(null)}>
             <Plus />
-            Neue Weiterleitung
+            <span className="hidden sm:inline">Neue Weiterleitung</span>
           </Button>
         )}
-      </div>
+      </SettingsActions>
 
-      <Card>
-        {filtered.length === 0 ? (
+      <Card id="edit-redirect">
+        {redirects.length === 0 ? (
           <EmptyState
             icon={Waypoints}
-            title={redirects.length === 0 ? "Noch keine Weiterleitungen" : "Keine Treffer"}
-            description={redirects.length === 0 ? "Leite alte Adressen auf neue Seiten um, damit Links und Suchtreffer weiter funktionieren." : "Versuche es mit einem anderen Pfad."}
+            title="Noch keine Weiterleitungen"
+            description="Leite alte Adressen auf neue Seiten um, damit Links und Suchtreffer weiter funktionieren."
           />
         ) : (
           <Table>
@@ -92,8 +83,8 @@ export function Redirects({ initial, file, canEdit }: { initial: Redirect[]; fil
               </tr>
             </thead>
             <tbody>
-              {filtered.map((r) => (
-                <tr key={r.from} className="transition-colors hover:bg-subtle/50">
+              {redirects.map((r, index) => (
+                <tr key={r.from} className="transition-colors hover:bg-subtle/25">
                   <Td className="font-mono text-sm whitespace-nowrap">{r.from}</Td>
                   <Td className="px-2 text-muted">
                     <ArrowRight className="size-4" strokeWidth={1.75} />
@@ -107,18 +98,20 @@ export function Redirects({ initial, file, canEdit }: { initial: Redirect[]; fil
                   {canEdit && (
                     <Td className="w-0 pr-3 pl-0 text-right">
                       <Menu>
-                        <MenuTrigger
-                          aria-label={`Aktionen für ${r.from}`}
-                          className={buttonStyles({ variant: "ghost", size: "icon", className: "data-popup-open:bg-subtle" })}
-                        >
-                          <MoreHorizontal />
-                        </MenuTrigger>
+                        <Tooltip label={`Aktionen für ${r.from}`}>
+                          <MenuTrigger
+                            aria-label={`Aktionen für ${r.from}`}
+                            className={buttonStyles({ variant: "ghost", size: "icon", className: "data-popup-open:bg-subtle" })}
+                          >
+                            <MoreHorizontal />
+                          </MenuTrigger>
+                        </Tooltip>
                         <MenuContent>
-                          <MenuItem icon={Pencil} onClick={() => openDialog(r.index)}>
+                          <MenuItem icon={Pencil} onClick={() => openDialog(index)}>
                             Bearbeiten
                           </MenuItem>
                           <MenuSeparator />
-                          <MenuItem icon={Trash2} danger onClick={() => setDeleting(r.index)}>
+                          <MenuItem icon={Trash2} danger onClick={() => setDeleting(index)}>
                             Löschen
                           </MenuItem>
                         </MenuContent>

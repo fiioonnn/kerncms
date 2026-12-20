@@ -1,7 +1,9 @@
 "use client";
 
+import { downloadUrl } from "./media-download";
+import { Tooltip } from "@/components/ui/overlay";
 import { useState, useTransition } from "react";
-import { Crosshair, Link2, Loader2, Pencil, Trash2 } from "lucide-react";
+import { Download, Link2, Loader2, Save, Trash2, RotateCcw } from "lucide-react";
 import { formatBytes } from "@/components/actions/common";
 import { describeFile } from "@/components/actions/publish";
 import { useKern } from "@/components/kern/kern-provider";
@@ -15,7 +17,6 @@ import { TagInput } from "@/components/ui/tag-input";
 import { toast } from "@/components/ui/toast";
 import type { MediaItem } from "@/lib/kern-types";
 import { formatWhen } from "@/lib/admin-format";
-import { cn } from "@/lib/utils";
 import { deleteMedia, saveMediaMeta } from "@/server/actions/media";
 import { MediaThumb } from "./media-library";
 
@@ -26,7 +27,7 @@ export function MediaDetails({
   canEdit,
   open,
   onOpenChange,
-  onRenamed,
+  startEditing,
   tagSuggestions,
 }: {
   item: MediaItem;
@@ -35,24 +36,22 @@ export function MediaDetails({
   canEdit: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** After "save as copy": show the new file. */
-  onRenamed: (name: string) => void;
+  startEditing: boolean;
 }) {
   const kern = useKern();
   const [alt, setAlt] = useState(item.alt);
   const [caption, setCaption] = useState(item.caption);
   const [tags, setTags] = useState(item.tags);
-  const [focus, setFocus] = useState({ x: item.focusX, y: item.focusY });
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [tagVersion, setTagVersion] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pending, startTransition] = useTransition();
   const isImage = item.type.startsWith("image/");
   const dirty =
-    alt !== item.alt || caption !== item.caption || tags.join("|") !== item.tags.join("|") || focus.x !== item.focusX || focus.y !== item.focusY;
+    alt !== item.alt || caption !== item.caption || tags.join("|") !== item.tags.join("|");
 
   function save() {
     startTransition(async () => {
-      const result = await saveMediaMeta(item.name, { alt, caption, tags, focusX: focus.x, focusY: focus.y });
+      const result = await saveMediaMeta(item.name, { alt, caption, tags });
       if (!result.ok) {
         toast.error("Nicht gespeichert", { description: result.error });
         return;
@@ -75,164 +74,159 @@ export function MediaDetails({
     });
   }
 
-  function pickFocus(e: React.MouseEvent<HTMLDivElement>) {
-    if (!canEdit || !isImage) return;
-    const box = e.currentTarget.getBoundingClientRect();
-    setFocus({
-      x: Math.round(Math.min(100, Math.max(0, ((e.clientX - box.left) / box.width) * 100))),
-      y: Math.round(Math.min(100, Math.max(0, ((e.clientY - box.top) / box.height) * 100))),
-    });
+  const inEditor = canEdit && EDITABLE.test(item.name);
+  function resetDetails() {
+    setAlt(item.alt);
+    setCaption(item.caption);
+    setTags(item.tags);
+    setTagVersion((v) => v + 1);
   }
+
+  const deleteAction = kern.permissions.includes("media.delete") && (
+    <Tooltip label="Löschen">
+      <Button variant="ghost" className="text-danger hover:bg-danger-soft" size="icon" aria-label="Löschen"
+        onClick={() => setConfirmDelete(true)} disabled={pending}>
+        <Trash2 strokeWidth={1.75} />
+      </Button>
+    </Tooltip>
+  );
+  const download = (
+    <Tooltip label="Herunterladen">
+      <a href={downloadUrl(item.name)} download={item.name} aria-label="Herunterladen" className={buttonStyles({ variant: "ghost", size: "icon" })}>
+        <Download strokeWidth={1.75} />
+      </a>
+    </Tooltip>
+  );
+  const actions = (
+    <>
+      {canEdit && (
+        <Tooltip label="Zurücksetzen">
+          <Button variant="ghost" size="icon" aria-label="Zurücksetzen" disabled={!dirty || pending} onClick={resetDetails}>
+            <RotateCcw strokeWidth={1.75} />
+          </Button>
+        </Tooltip>
+      )}
+      {deleteAction}
+      {canEdit ? (
+        <Button onClick={save} disabled={!dirty || pending} className="max-sm:gap-2 max-sm:px-3">
+          {pending ? <Loader2 className="animate-spin" /> : <Save className="max-sm:hidden" strokeWidth={1.75} />}
+          Speichern
+        </Button>
+      ) : (
+        <DialogClose className={buttonStyles()}>Schließen</DialogClose>
+      )}
+    </>
+  );
+  const details = (
+    <div className="flex min-w-0 flex-col gap-3">
+      {canEdit ? (
+        <>
+          <Field>
+            <Label>Alternativtext</Label>
+            <Input value={alt} onChange={(e) => setAlt(e.target.value)} disabled={!canEdit} />
+            <Description>Beschreibt das Bild für Screenreader und Suchmaschinen.</Description>
+          </Field>
+          <Field>
+            <Label>Bildunterschrift</Label>
+            <Textarea rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} disabled={!canEdit} />
+          </Field>
+          <TagInput key={tagVersion} label="Schlagwörter" defaultValue={tags} suggestions={tagSuggestions} onValueChange={setTags} />
+        </>
+      ) : (
+        <dl className="space-y-2 text-sm [overflow-wrap:anywhere]">
+          <div><dt className="text-muted">Dateityp</dt><dd>{item.type}</dd></div>
+          {item.alt && <div><dt className="text-muted">Alternativtext</dt><dd>{item.alt}</dd></div>}
+          {item.caption && <div><dt className="text-muted">Bildunterschrift</dt><dd>{item.caption}</dd></div>}
+          {item.tags.length > 0 && (
+            <div>
+              <dt className="text-muted">Schlagwörter</dt>
+              <dd className="mt-1 flex flex-wrap gap-1">{item.tags.map((t) => <Badge key={t}>{t}</Badge>)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      <div className="flex flex-col gap-2 border-t border-border pt-3">
+        <span className="text-[15px] font-medium">Verwendet in</span>
+        {item.usedIn.length === 0 ? (
+          <span className="text-sm text-muted">Noch nicht verwendet.</span>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {item.usedIn.map((file) => {
+              const d = describeFile(file, kern);
+              return (
+                <li key={file} className="flex items-center justify-between gap-3 rounded-lg bg-subtle px-3 py-2 text-[15px]" title={file}>
+                  <span className="truncate">{d.label}</span>
+                  <span className="shrink-0 text-sm text-muted">{d.kind}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-border pt-3">
+        <span className="text-[15px] font-medium">Pfad auf der Website</span>
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded-lg bg-subtle px-3 py-2 font-mono text-sm">{item.value}</code>
+          <Tooltip label="Pfad kopieren">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Pfad kopieren"
+              onClick={() => {
+                void navigator.clipboard?.writeText(item.value);
+                toast.success("Pfad kopiert");
+              }}
+            >
+              <Link2 />
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-        <DialogContent
-          title={item.name}
-          description={[item.width && item.height ? `${item.width} × ${item.height} px` : null, formatBytes(item.size), `geändert ${formatWhen(item.updatedAt)}`]
-            .filter(Boolean)
-            .join(" · ")}
-          size="xl"
-          footer={
+      {inEditor ? (
+        <ImageEditor
+          item={item}
+          open={open}
+          onOpenChange={onOpenChange}
+          startWithDetails={!startEditing}
+          detailActions={<>{download}{actions}</>}
+          deleteAction={deleteAction}
+          details={
             <>
-              {canEdit && (
-                <Button variant="ghost" className="mr-auto text-danger hover:bg-danger-soft" onClick={() => setConfirmDelete(true)} disabled={pending}>
-                  <Trash2 />
-                  Löschen
-                </Button>
-              )}
-              {canEdit && EDITABLE.test(item.name) && (
-                <Button variant="secondary" onClick={() => setEditorOpen(true)} disabled={pending}>
-                  <Pencil />
-                  Bild bearbeiten
-                </Button>
-              )}
-              {canEdit ? (
-                <Button onClick={save} disabled={!dirty || pending}>
-                  {pending && <Loader2 className="animate-spin" />}
-                  Speichern
-                </Button>
-              ) : (
-                <DialogClose className={buttonStyles()}>Schließen</DialogClose>
-              )}
+              <p className="text-sm text-muted">Geändert {formatWhen(item.updatedAt)}</p>
+              {details}
             </>
           }
-        >
-          <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="flex flex-col gap-3">
-              {isImage ? (
-                <div
-                  onClick={pickFocus}
-                  className={cn("relative overflow-hidden rounded-xl border border-border bg-subtle", canEdit && "cursor-crosshair")}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- served from the site's draft checkout */}
-                  <img src={item.src} alt={alt} draggable={false} className="max-h-[52vh] w-full object-contain" />
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute flex size-9 -translate-1/2 items-center justify-center rounded-full border-2 border-white bg-white/20 shadow-[0_0_0_2px_rgba(0,0,0,0.25)] transition-[left,top] duration-150"
-                    style={{ left: `${focus.x}%`, top: `${focus.y}%` }}
-                  >
-                    <span className="size-2 rounded-full bg-white" />
-                  </span>
-                </div>
-              ) : (
-                <MediaThumb item={item} className="aspect-[4/3] w-full rounded-xl border border-border" />
-              )}
-              {isImage && (
-                <p className="flex items-center gap-2 text-sm text-muted">
-                  <Crosshair className="size-4 shrink-0" />
-                  Fokuspunkt {focus.x} % · {focus.y} %.{canEdit && " Klicke ins Bild, um ihn zu setzen. Er bleibt beim Zuschneiden sichtbar."}
-                </p>
-              )}
-              {isImage && (
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { label: "Quadrat", ratio: "aspect-square" },
-                    { label: "Hochformat", ratio: "aspect-[3/4]" },
-                    { label: "Banner", ratio: "aspect-[16/9]" },
-                  ].map((p) => (
-                    <div key={p.label} className="flex flex-col gap-1">
-                      {/* eslint-disable-next-line @next/next/no-img-element -- crop preview */}
-                      <img src={item.src} alt="" className={cn("w-full rounded-lg bg-subtle object-cover", p.ratio)} style={{ objectPosition: `${focus.x}% ${focus.y}%` }} />
-                      <span className="text-xs text-muted">{p.label}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-5">
-              <Field>
-                <Label>Alternativtext</Label>
-                <Input value={alt} onChange={(e) => setAlt(e.target.value)} disabled={!canEdit} />
-                <Description>Beschreibt das Bild für Screenreader und Suchmaschinen.</Description>
-              </Field>
-              <Field>
-                <Label>Bildunterschrift</Label>
-                <Textarea rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} disabled={!canEdit} />
-              </Field>
-              {canEdit ? (
-                <TagInput label="Schlagwörter" defaultValue={item.tags} suggestions={tagSuggestions} onValueChange={setTags} />
-              ) : (
-                item.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {item.tags.map((t) => (
-                      <Badge key={t}>{t}</Badge>
-                    ))}
-                  </div>
-                )
-              )}
-
-              <div className="flex flex-col gap-2 border-t border-border pt-5">
-                <span className="text-[15px] font-medium">Verwendet in</span>
-                {item.usedIn.length === 0 ? (
-                  <span className="text-sm text-muted">Nirgends. Die Datei kann gefahrlos gelöscht werden.</span>
+        />
+      ) : (
+        <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+          <DialogContent
+            title={<span className="flex items-center gap-2"><span className="truncate">{item.name}</span>{download}</span>}
+            description={[item.width && item.height ? `${item.width} × ${item.height} px` : null, formatBytes(item.size), `geändert ${formatWhen(item.updatedAt)}`]
+              .filter(Boolean)
+              .join(" · ")}
+            size="lg"
+            footer={actions}
+          >
+            <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
+              <div className="flex min-w-0 justify-center self-start overflow-hidden rounded-xl border border-border bg-subtle">
+                {!isImage ? (
+                  <MediaThumb item={item} className="aspect-[4/3] w-full" />
                 ) : (
-                  <ul className="flex flex-col gap-1">
-                    {item.usedIn.map((file) => {
-                      const d = describeFile(file, kern);
-                      return (
-                        <li key={file} className="flex items-center justify-between gap-3 rounded-lg bg-subtle px-3 py-2 text-[15px]" title={file}>
-                          <span className="truncate">{d.label}</span>
-                          <span className="shrink-0 text-sm text-muted">{d.kind}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  // eslint-disable-next-line @next/next/no-img-element -- original media preview
+                  <img src={item.src} alt={alt} draggable={false} className="max-h-[52vh] w-full object-contain" />
                 )}
               </div>
 
-              <div className="flex flex-col gap-2 border-t border-border pt-5">
-                <span className="text-[15px] font-medium">Pfad auf der Website</span>
-                <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate rounded-lg bg-subtle px-3 py-2 font-mono text-sm">{item.value}</code>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    aria-label="Pfad kopieren"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(item.value);
-                      toast.success("Pfad kopiert");
-                    }}
-                  >
-                    <Link2 />
-                  </Button>
-                </div>
-              </div>
+              {details}
             </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {EDITABLE.test(item.name) && (
-        <ImageEditor
-          item={item}
-          open={editorOpen}
-          onOpenChange={setEditorOpen}
-          onSaved={(saved) => {
-            if (saved.name !== item.name) onRenamed(saved.name);
-          }}
-        />
+          </DialogContent>
+        </Dialog>
       )}
 
       <ConfirmDialog

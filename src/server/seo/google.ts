@@ -1,4 +1,8 @@
 import "server-only";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { DATA_DIR } from "../git";
 
 /*
  * Google services with plain API keys from the environment, no per-site setup:
@@ -58,12 +62,55 @@ const MAPS_TTL = 24 * 60 * 60 * 1000;
 type Cache = Map<string, { at: number; ttl: number; value: Promise<unknown> }>;
 const cache: Cache = ((globalThis as { __kernGoogle?: Cache }).__kernGoogle ??= new Map());
 
+const directory = path.join(DATA_DIR, "google-results");
+const snapshotPath = (key: string) => path.join(directory, createHash("sha256").update(key).digest("hex") + ".json");
+
+async function remember(key: string, value: unknown, at: number) {
+  await mkdir(directory, { recursive: true });
+  const file = snapshotPath(key);
+  const temp = file + "." + randomUUID();
+  await writeFile(temp, JSON.stringify({ value, at }), { mode: 0o600 });
+  await rename(temp, file);
+}
+
+async function latest<T>(key: string, load?: () => Promise<T>) {
+  const hit = cache.get(key);
+  if (load || hit) {
+    try {
+      const value = await (load ? load() : hit!.value as Promise<T>);
+      return { value, at: cache.get(key)?.at ?? Date.now(), failed: false };
+    } catch { /* A failed refresh must not erase the last successful measurement. */ }
+  }
+  try {
+    const data = JSON.parse(await readFile(snapshotPath(key), "utf8")) as { value: T; at: number };
+    return { ...data, failed: Boolean(load) };
+  } catch {
+    return null;
+  }
+}
+
+export async function googleOverview(url: string, name: string, refresh: boolean) {
+  const home = liveUrlOf(url, "/");
+  const query = name.replace(/\s+/g, " ").trim();
+  const [speed, rank] = await Promise.all([
+    latest<PageSpeed>(`psi:${home}`, refresh && pageSpeedEnabled() ? () => pageSpeed(home) : undefined),
+    latest<SearchRank>(`serper:${bareHost(url)}:${query.toLowerCase()}`, refresh && serperEnabled() ? () => searchRank(query, url) : undefined),
+  ]);
+  return { speed, rank };
+}
+
 /** Caches the promise, so parallel requests share one call; failures are not kept. */
 function cached<T>(key: string, ttl: number, load: () => Promise<T>, fresh = false): Promise<T> {
   const hit = cache.get(key);
   if (!fresh && hit && Date.now() - hit.at < hit.ttl) return hit.value as Promise<T>;
-  const value = load();
-  cache.set(key, { at: Date.now(), ttl, value });
+  const at = Date.now();
+  const value = load().then(async (data) => {
+    if (key.startsWith("psi:") || key.startsWith("serper:")) {
+      await remember(key, data, at).catch(() => console.warn("Google-Messung konnte nicht gespeichert werden."));
+    }
+    return data;
+  });
+  cache.set(key, { at, ttl, value });
   value.catch(() => cache.get(key)?.value === value && cache.delete(key));
   return value;
 }

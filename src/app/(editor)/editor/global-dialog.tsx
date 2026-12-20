@@ -68,7 +68,7 @@ export function GlobalDialog({ target, onClose, canEdit }: { target: string | nu
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && !pending && onClose()}>
       <DialogContent
-        title={global ? global.label : "Globaler Inhalt"}
+        title={global ? global.label : "Informationen"}
         description={
           global
             ? `${global.description ? `${global.description}. ` : ""}Gilt auf allen Seiten der Website.`

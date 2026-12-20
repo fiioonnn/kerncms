@@ -7,14 +7,17 @@ import { and, eq, gt, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { customers, githubApp, invites, memberships, sessions, sites, users, type Role } from "@/db/schema";
+import { deleteAccountWithMemberships, protectOwner } from "../team-access";
+import { standardRoles } from "@/lib/permissions";
 import { roleLabels } from "@/lib/kern-types";
 import { run } from "../action";
 import { hashToken, newToken, requireAdmin } from "../auth";
 import { CONFIG_FILE, parseConfig, summarizeConfig } from "../config";
+import { encrypt } from "../crypto";
 import { cleanCustomer, validEmail, type CustomerInput } from "../customers";
 import { restartDraft } from "../draft-reset";
 import { DRAFT_BRANCH, git, showFile, worktreeDir } from "../git";
-import { fetchRemote, findRemoteSites, listBranches, listRepos, readRemoteConfig } from "../github";
+import { fetchRemote, findRemoteSites, listBranches, listRepos, readRemoteConfig, verifyGithubApp } from "../github";
 import { sendDomainInstructions, sendInvite, type DnsRecordMail } from "../mail";
 import { stopPreview } from "../preview";
 import { cloudflareConfigured, cmsOrigin, cnameTarget, domainReachable, hostnameInfo, normalizeDomain, registerHostname, removeHostname } from "../custom-domains";
@@ -321,9 +324,11 @@ export async function removeSite(siteId: string, confirmName: string) {
 /* ---------- People ---------- */
 
 /** Invites someone to a site, e.g. the customer's contact as owner. Sends the link by mail and returns it. */
-export async function inviteToSite(input: { siteId: string; email: string; role: Role }) {
+export async function inviteToSite(input: { siteId: string; name: string; email: string; role: Role }) {
   return run(async () => {
     const admin = await requireAdmin();
+    const name = input.name?.trim();
+    if (!name || name.length > 120) throw new Error("Bitte gib einen Namen mit bis zu 120 Zeichen ein.");
     const email = input.email.trim().toLowerCase();
     if (!validEmail(email)) throw new Error("Bitte gib eine gültige E-Mail-Adresse ein.");
     const [site] = await db.select().from(sites).where(eq(sites.id, input.siteId));
@@ -339,6 +344,7 @@ export async function inviteToSite(input: { siteId: string; email: string; role:
     await db.insert(invites).values({
       id: hashToken(token),
       siteId: site.id,
+      name,
       email,
       role: input.role,
       invitedBy: admin.id,
@@ -353,6 +359,19 @@ export async function inviteToSite(input: { siteId: string; email: string; role:
     }
     refresh();
     return { link, mailed };
+  });
+}
+
+export async function setPluginAccess(userId: string, enabled: boolean) {
+  return run(async () => {
+    const admin = await requireAdmin();
+    if (!admin.isSuperAdmin || userId === admin.id || typeof enabled !== "boolean") {
+      throw new Error("Nur der Superadmin kann den Plugin-Zugriff vergeben.");
+    }
+    const [target] = await db.update(users).set({ pluginAccess: enabled }).where(eq(users.id, userId)).returning({ id: users.id });
+    if (!target) throw new Error("Konto nicht gefunden.");
+    refresh();
+    return null;
   });
 }
 
@@ -381,13 +400,17 @@ export async function setUserDisabled(userId: string, disabled: boolean) {
 export async function setMembershipRole(siteId: string, userId: string, role: Role | null) {
   return run(async () => {
     await requireAdmin();
-    if (role === null) await db.delete(memberships).where(and(eq(memberships.siteId, siteId), eq(memberships.userId, userId)));
-    else {
-      await db
-        .insert(memberships)
-        .values({ siteId, userId, role })
-        .onConflictDoUpdate({ target: [memberships.siteId, memberships.userId], set: { role } });
-    }
+    if (role !== null && !standardRoles.includes(role)) throw new Error("Unbekannte Rolle.");
+    await db.transaction(async tx => {
+      await tx.select({ id: sites.id }).from(sites).where(eq(sites.id, siteId)).for("update");
+      if (role !== "owner") await protectOwner(tx, siteId, userId);
+      if (role === null) await tx.delete(memberships).where(and(eq(memberships.siteId, siteId), eq(memberships.userId, userId)));
+      else {
+        await tx.insert(memberships)
+          .values({ siteId, userId, role })
+          .onConflictDoUpdate({ target: [memberships.siteId, memberships.userId], set: { role, customRoleId: null } });
+      }
+    });
     refresh();
     return null;
   });
@@ -399,13 +422,53 @@ export async function deleteUser(userId: string) {
     if (userId === admin.id) throw new Error("Du kannst dein eigenes Konto hier nicht löschen.");
     const [other] = await db.select({ id: users.id }).from(users).where(and(eq(users.isAdmin, true), ne(users.id, userId))).limit(1);
     if (!other) throw new Error("Es muss mindestens ein Admin übrig bleiben.");
-    await db.delete(users).where(eq(users.id, userId));
+    await deleteAccountWithMemberships(userId);
     refresh();
     return null;
   });
 }
 
 /* ---------- GitHub App ---------- */
+
+export async function connectExistingGithubApp(form: FormData) {
+  return run(async () => {
+    await requireAdmin();
+    const appId = String(form.get("appId") ?? "").trim();
+    const file = form.get("privateKey");
+    const webhookSecret = String(form.get("webhookSecret") ?? "");
+    if (!/^[1-9]\d{0,15}$/.test(appId)) throw new Error("Gib die numerische App-ID von GitHub ein.");
+    if (!file || typeof file === "string" || !file.size || file.size > 32_768) {
+      throw new Error("Wähle die private PEM-Datei der App aus (maximal 32 KB).");
+    }
+    const privateKey = (await file.text()).trim();
+    if (!/^-----BEGIN (RSA )?PRIVATE KEY-----/.test(privateKey)) throw new Error("Die Datei enthält keinen privaten PEM-Schlüssel.");
+    const app = await verifyGithubApp(appId, privateKey);
+    const [current] = await db.select({ appId: githubApp.appId }).from(githubApp).where(eq(githubApp.id, "default"));
+    if (appId !== (current?.appId ?? process.env.GITHUB_APP_ID)) {
+      const [inUse] = await db.select({ id: sites.id }).from(sites).where(eq(sites.source, "github")).limit(1);
+      if (inUse) throw new Error("Es sind noch Websites mit einer anderen GitHub-App verbunden. Ein Wechsel würde deren Zugriff unterbrechen.");
+    }
+
+    // Imported apps use installation tokens. Preserve existing secrets only when rotating the same app's key.
+    const sameApp = current?.appId === appId;
+    const values = {
+      ...app,
+      privateKey: encrypt(privateKey),
+      clientSecret: encrypt(""),
+      webhookSecret: webhookSecret ? encrypt(webhookSecret) : null,
+    };
+    await db.insert(githubApp).values(values).onConflictDoUpdate({
+      target: githubApp.id,
+      set: {
+        ...values,
+        clientSecret: sameApp ? undefined : values.clientSecret,
+        webhookSecret: sameApp && !webhookSecret ? undefined : values.webhookSecret,
+      },
+    });
+    refresh();
+    return { name: app.name };
+  });
+}
 
 export async function disconnectGithubApp() {
   return run(async () => {

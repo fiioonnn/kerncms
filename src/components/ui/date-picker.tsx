@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/overlay";
+import { Tooltip, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/overlay";
 import { cn } from "@/lib/utils";
 
 const monthNames = [
@@ -51,27 +51,31 @@ function Calendar({ selected, onSelect }: { selected?: Date; onSelect: (date: Da
   return (
     <div className="p-4">
       <div className="mb-3 flex items-center justify-between">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-9"
-          aria-label="Vorheriger Monat"
-          onClick={() => setView(new Date(year, month - 1, 1))}
-        >
-          <ChevronLeft strokeWidth={1.75} />
-        </Button>
+        <Tooltip label="Vorheriger Monat">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            aria-label="Vorheriger Monat"
+            onClick={() => setView(new Date(year, month - 1, 1))}
+          >
+            <ChevronLeft strokeWidth={1.75} />
+          </Button>
+        </Tooltip>
         <span className="text-[15px] font-semibold" aria-live="polite">
           {monthNames[month]} {year}
         </span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-9"
-          aria-label="Nächster Monat"
-          onClick={() => setView(new Date(year, month + 1, 1))}
-        >
-          <ChevronRight strokeWidth={1.75} />
-        </Button>
+        <Tooltip label="Nächster Monat">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            aria-label="Nächster Monat"
+            onClick={() => setView(new Date(year, month + 1, 1))}
+          >
+            <ChevronRight strokeWidth={1.75} />
+          </Button>
+        </Tooltip>
       </div>
       <div className="grid grid-cols-7 gap-1 text-center">
         {weekdayNames.map((name) => (

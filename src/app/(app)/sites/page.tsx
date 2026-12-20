@@ -112,7 +112,7 @@ export default function SitesPage() {
                     )}
                   </div>
                   <div className="mt-auto flex items-center justify-between gap-3 text-sm text-muted">
-                    <span>Deine Rolle: {roleLabels[site.role]}</span>
+                    <span>Deine Rolle: {site.customName ?? roleLabels[site.role]}</span>
                     <span className="flex items-center gap-1 font-medium text-accent opacity-0 transition-opacity group-hover:opacity-100">
                       {current ? "Öffnen" : "Wechseln"}
                       <ArrowRight className="size-4" />

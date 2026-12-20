@@ -1,10 +1,12 @@
 import "server-only";
+import { inboxForms } from "./inbox-forms";
+import { mayReadSiteFile } from "@/lib/permissions";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/db";
-import { approvals, deploys, formSettings, formSubmissions, invites, mediaCleanup, memberships, sessions, trash, users } from "@/db/schema";
+import { passkeys, approvals, collectionAppearance, deploys, formSettings, formSubmissions, invites, mediaCleanup, memberships, sessions, siteRoles, trash, users } from "@/db/schema";
 import type { Role } from "@/db/schema";
 import { analyticsSummary, type Period } from "./analytics";
 import { currentConnection } from "./connection";
@@ -18,7 +20,7 @@ import { mediaLocationCounts } from "./media-migrate";
 import { publicCmsUrl, siteStorageConfig } from "./storage";
 import { listNotifications } from "./notifications";
 import { notificationFrom } from "./site-mail";
-import { getSiteContext, getWorkspace, type Workspace } from "./sites";
+import { getSiteContext, getWorkspace, requirePermission, type Workspace } from "./sites";
 import { listGrants } from "./oauth";
 
 /* All functions here are for Server Components. They check access themselves. */
@@ -59,14 +61,15 @@ export async function getPage(name: string) {
 
 export async function getCollectionsOverview() {
   const { ws, changes } = await workspaceWithChanges();
+  const styles = await db.select().from(collectionAppearance).where(eq(collectionAppearance.siteId, ws.site.id));
+  const byKey = new Map(styles.map((style) => [style.collectionKey, style]));
   return Promise.all(
     ws.config.collections.map(async (collection) => {
       const entries = await listEntries(ws.dir, collection, changes);
       return {
         collection,
+        appearance: byKey.get(collection.key),
         count: entries.length,
-        drafts: entries.filter((e) => e.status !== "live").length,
-        lastUpdated: entries.map((e) => e.updatedAt).filter(Boolean).sort().at(-1) ?? null,
       };
     }),
   );
@@ -85,9 +88,7 @@ export async function getEntry(key: string, id: string) {
   if (!collection) notFound();
   try {
     const values = await readEntry(ws.dir, collection, id);
-    const file = path.posix.join(collection.path, id + (collection.format === "md" ? ".md" : ".json"));
-    const history = await log(ws.dir, { file, limit: 20 });
-    return { collection, id, values, history, status: (await listEntries(ws.dir, collection, changes)).find((e) => e.id === id)?.status ?? "live" };
+    return { collection, id, values, status: (await listEntries(ws.dir, collection, changes)).find((e) => e.id === id)?.status ?? "live" };
   } catch {
     notFound();
   }
@@ -127,6 +128,7 @@ export type HistoryEntry = {
 
 export async function getHistory(opts: { limit?: number; skip?: number; file?: string } = {}) {
   const ws = await getWorkspace();
+  if (opts.file && !mayReadSiteFile(ws, opts.file)) notFound();
   const [entries, liveShas, deployRows] = await Promise.all([
     log(ws.dir, { ref: "kern/draft", limit: opts.limit ?? 60, skip: opts.skip, file: opts.file }),
     git(ws.dir, ["rev-list", "--max-count=2000", ws.site.branch]).then((out) => new Set(out.split("\n").filter(Boolean))),
@@ -137,7 +139,7 @@ export async function getHistory(opts: { limit?: number; skip?: number; file?: s
     author: e.author,
     date: e.date,
     message: e.message,
-    files: e.files,
+    files: e.files.filter(file => mayReadSiteFile(ws, file)),
     published: liveShas.has(e.sha),
   }));
   return {
@@ -157,7 +159,7 @@ export async function getHistory(opts: { limit?: number; skip?: number; file?: s
 /** Old and new text of a file in a commit, for the diff view. */
 export async function getCommitDiff(sha: string, file: string) {
   const ws = await getWorkspace();
-  if (!/^[0-9a-f]{7,40}$/.test(sha)) notFound();
+  if (!/^[0-9a-f]{7,40}$/.test(sha) || !mayReadSiteFile(ws, file)) notFound();
   const [before, after] = await Promise.all([showFile(ws.dir, `${sha}^`, file), showFile(ws.dir, sha, file)]);
   return { before: before ?? "", after: after ?? "" };
 }
@@ -166,7 +168,7 @@ export async function getCommitDiff(sha: string, file: string) {
 export async function getPendingChanges() {
   const ws = await getWorkspace();
   const [unsaved, unpublished] = await Promise.all([uncommittedFiles(ws.dir), unpublishedFiles(ws.dir, ws.site.branch)]);
-  return { unsaved, unpublished };
+  return { unsaved: unsaved.filter(file => mayReadSiteFile(ws, file)), unpublished: unpublished.filter(item => mayReadSiteFile(ws, item.file)) };
 }
 
 /* ---------- Trash ---------- */
@@ -243,18 +245,20 @@ async function formSettingsOf(ws: Workspace) {
   );
 }
 
-export async function getForms() {
-  const ws = await getWorkspace("editor");
+export async function getForms(messageId?: string) {
+  const ws = await getWorkspace("forms.read");
   const rows = await db
     .select()
     .from(formSubmissions)
-    .where(eq(formSubmissions.siteId, ws.site.id))
+    .where(and(eq(formSubmissions.siteId, ws.site.id), messageId ? eq(formSubmissions.id, messageId) : undefined))
     .orderBy(desc(formSubmissions.createdAt))
     .limit(500);
   return {
-    forms: ws.config.forms,
-    canConfigure: ws.role === "admin" || ws.role === "owner",
-    settings: await formSettingsOf(ws),
+    forms: inboxForms(ws.site.id, ws.config.forms),
+    canConfigure: ws.permissions.includes("forms.settings"),
+    settings: Object.fromEntries(Object.entries(await formSettingsOf(ws)).map(([key, value]) => [key, {
+      notify: value.notify && value.recipients.length > 0, subject: value.subject, replyBody: value.replyBody, replySubject: value.replySubject,
+    }])),
     submissions: rows.map((r) => ({
       id: r.id,
       form: r.form,
@@ -274,43 +278,59 @@ export async function getForms() {
 
 /* ---------- Team ---------- */
 
+export async function canLeaveSite() {
+  const { user, role, site } = await getSiteContext();
+  if (user.isAdmin) return false;
+  if (role !== "owner") return true;
+  const owners = await db.select({ id: memberships.userId }).from(memberships)
+    .where(and(eq(memberships.siteId, site.id), eq(memberships.role, "owner"))).limit(2);
+  return owners.length > 1;
+}
+
 export async function getTeam() {
-  const ctx = await getSiteContext();
-  const [members, pending] = await Promise.all([
+  const ctx = await requirePermission("team.read");
+  const mayInvite = ctx.permissions.includes("team.invite");
+  const openInvites = and(eq(invites.siteId, ctx.site.id), gt(invites.expiresAt, new Date()));
+  const [members, pending, roles, reserved] = await Promise.all([
     db
-      .select({ id: users.id, name: users.name, email: users.email, role: memberships.role, since: memberships.createdAt })
+      .select({ id: users.id, name: users.name, email: users.email, role: memberships.role, customRoleId: memberships.customRoleId, extras: memberships.extras, since: memberships.createdAt })
       .from(memberships)
       .innerJoin(users, eq(users.id, memberships.userId))
       .where(eq(memberships.siteId, ctx.site.id)),
-    db
-      .select()
-      .from(invites)
-      .where(and(eq(invites.siteId, ctx.site.id), gt(invites.expiresAt, new Date())))
-      .orderBy(desc(invites.createdAt)),
+    mayInvite ? db.select().from(invites).where(openInvites).orderBy(desc(invites.createdAt)) : [],
+    db.select().from(siteRoles).where(eq(siteRoles.siteId, ctx.site.id)).orderBy(siteRoles.name),
+    !mayInvite && ctx.permissions.includes("team.roles")
+      ? db.selectDistinct({ customRoleId: invites.customRoleId }).from(invites).where(openInvites)
+      : [],
   ]);
   const rank: Record<Role, number> = { owner: 0, admin: 1, editor: 2, viewer: 3 };
   return {
     me: ctx.user.id,
     myRole: ctx.role,
+    invitedRoleIds: [...new Set([...pending, ...reserved].flatMap(i => i.customRoleId ? [i.customRoleId] : []))],
+    roles,
+    customRoleId: ctx.customRoleId,
     members: members
       .sort((a, b) => rank[a.role] - rank[b.role] || a.name.localeCompare(b.name, "de"))
       .map((m) => ({ ...m, since: m.since.toISOString() })),
-    invites: pending.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt.toISOString() })),
+    invites: pending.map((i) => ({ id: i.id, name: i.name, email: i.email, role: i.role, customRoleId: i.customRoleId, expiresAt: i.expiresAt.toISOString() })),
   };
-}
-
-/* ---------- Analytics ---------- */
-
-export async function getAnalytics(period: Period = 30) {
-  const ctx = await getSiteContext();
-  return analyticsSummary(ctx.site.id, period, ctx.site.analyticsPersonal);
 }
 
 /* ---------- Settings ---------- */
 
-export async function getSettings() {
+export async function getSettings(section: "general" | "forms" | "redirects" | "schema" | "repository" | "media" | "embed" | "assistant") {
   const ws = await getWorkspace();
-  const [configSource, redirects] = await Promise.all([readFile(path.join(ws.dir, CONFIG_FILE), "utf8"), readRedirects(ws.dir, ws.config)]);
+  const assistant = section === "assistant";
+  const [configSource, redirects, formSettings, media, connection] = await Promise.all([
+    section === "schema" && ws.permissions.includes("settings.schema") ? readFile(path.join(ws.dir, CONFIG_FILE), "utf8") : "",
+    (section === "redirects" || assistant) && ws.permissions.includes("settings.redirects") ? readRedirects(ws.dir, ws.config) : [],
+    (section === "forms" || assistant) && ws.permissions.includes("forms.settings") ? formSettingsOf(ws) : null,
+    section === "media" && (ws.permissions.includes("storage.settings") || ws.permissions.includes("storage.move")) ? mediaStorageInfo(ws) : null,
+    section === "embed" && ws.permissions.includes("settings.embed")
+      ? Promise.all([currentConnection(ws.dir, ws.site.branch), cmsOrigin(ws.site.customerId)]).then(([file, url]) => ({ file, expected: { url, site: ws.site.publicKey } }))
+      : null,
+  ]);
   return {
     site: {
       name: ws.site.name,
@@ -329,11 +349,10 @@ export async function getSettings() {
     configSource,
     configFile: CONFIG_FILE,
     redirects,
-    formSettings: await formSettingsOf(ws),
+    formSettings,
     sender: notificationFrom(ws.site.name),
-    media: await mediaStorageInfo(ws),
-    /** kern.public.json in the draft and the values it should contain. */
-    connection: { file: await currentConnection(ws.dir, ws.site.branch), expected: { url: await cmsOrigin(ws.site.customerId), site: ws.site.publicKey } },
+    media,
+    connection,
   };
 }
 
@@ -345,7 +364,8 @@ async function mediaStorageInfo(ws: Workspace) {
   ]);
   return {
     storage: ws.site.mediaStorage,
-    custom: custom ? { ...custom, secretAccessKey: "" } : null,
+    customAvailable: Boolean(custom),
+    custom: custom && ws.permissions.includes("storage.settings") ? { ...custom, secretAccessKey: "" } : null,
     counts,
     cmsAvailable: Boolean(process.env.S3_BUCKET),
     cmsBaseUrl: `${publicCmsUrl()}/files/${ws.site.id}/`,
@@ -371,6 +391,9 @@ export async function getProfile() {
   return {
     user: ctx.user,
     sites: ctx.sites,
+    passkeys: (await db.select({ id: passkeys.id, rpId: passkeys.rpId, createdAt: passkeys.createdAt })
+      .from(passkeys).where(eq(passkeys.userId, ctx.user.id)).orderBy(desc(passkeys.createdAt)))
+      .map(row => ({ ...row, createdAt: row.createdAt.toISOString() })),
     sessions: rows.map((s) => ({ id: s.id.slice(0, 8), userAgent: s.userAgent, createdAt: s.createdAt.toISOString(), current: s.id === current })),
     apps: (await listGrants(ctx.user.id)).map((g) => ({
       id: g.id,
@@ -385,32 +408,37 @@ export async function getProfile() {
 
 export async function getNotifications() {
   const ctx = await getSiteContext();
-  return listNotifications(ctx.site.id, ctx.user.id);
+  return listNotifications(ctx.site.id, ctx.user.id, ctx.permissions);
 }
 
 /* ---------- Dashboard ---------- */
 
-export async function getDashboard() {
+export async function getDashboard(period: Period) {
   const { ws, changes } = await workspaceWithChanges();
-  const [pages, analytics, recent, unread, openApprovals] = await Promise.all([
+  const [pages, analytics, recent, unread, openApprovals, styles] = await Promise.all([
     listPages(ws.dir, ws.config, changes),
-    analyticsSummary(ws.site.id, 7),
+    ws.permissions.includes("analytics.read") ? analyticsSummary(ws.site.id, period, ws.site.analyticsPersonal) : null,
     log(ws.dir, { ref: "kern/draft", limit: 8 }),
-    db
+    ws.permissions.includes("forms.read") ? db
       .select({ id: formSubmissions.id })
       .from(formSubmissions)
-      .where(and(eq(formSubmissions.siteId, ws.site.id), eq(formSubmissions.read, false), eq(formSubmissions.archived, false), eq(formSubmissions.spam, false))),
+      .where(and(eq(formSubmissions.siteId, ws.site.id), eq(formSubmissions.read, false), eq(formSubmissions.archived, false), eq(formSubmissions.spam, false))) : [],
     db.select({ id: approvals.id }).from(approvals).where(and(eq(approvals.siteId, ws.site.id), eq(approvals.status, "open"))),
+    db.select().from(collectionAppearance).where(eq(collectionAppearance.siteId, ws.site.id)),
   ]);
   return {
     user: ws.user,
-    site: { name: ws.site.name, liveUrl: ws.site.liveUrl },
+    site: { name: ws.site.name, analyticsEnabled: ws.site.analyticsEnabled },
+    permissions: ws.permissions,
     pages,
     pendingChanges: changes.unsaved.size + changes.unpublished.size,
     analytics,
     recent: recent.map((r) => ({ sha: r.sha, author: r.author, date: r.date, message: r.message })),
-    unreadForms: unread.length,
+    unreadForms: ws.permissions.includes("forms.read") ? unread.length : 0,
     openApprovals: openApprovals.length,
-    collections: ws.config.collections.map((c) => ({ key: c.key, label: c.label, singular: c.singular, icon: c.icon })),
+    collections: ws.config.collections.map((c) => {
+      const style = styles.find((item) => item.collectionKey === c.key);
+      return { key: c.key, singular: c.singular, icon: style?.icon ?? c.icon, color: style?.color ?? "Blau" };
+    }),
   };
 }

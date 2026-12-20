@@ -1,14 +1,19 @@
 "use client";
 
+import { pluginIcon } from "@/components/plugins/icons";
+
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
-import { CornerDownLeft, FileText, Globe, Library, Plus, Search } from "lucide-react";
+import { createContext, use, useEffect, useId, useState } from "react";
+import { CornerDownLeft, FileText, Globe, Library, Plus, Search, Settings } from "lucide-react";
+import { followSettingAnchor, searchableSettings } from "@/app/(app)/settings/sections";
 import { useKern } from "@/components/kern/kern-provider";
+import { buttonStyles } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/overlay";
 import { cn } from "@/lib/utils";
-import { allNavItems } from "./nav";
+import { allNavItems, showNavItem } from "./nav";
 
-type Entry = { label: string; hint: string; href: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> };
+type Entry = { keywords?: string; label: string; hint: string; href: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> };
 
 function useEntries(): Entry[] {
   const kern = useKern();
@@ -19,18 +24,55 @@ function useEntries(): Entry[] {
       href: `/editor?page=${encodeURIComponent(page.name)}`,
       icon: FileText,
     })),
-    ...kern.config.collections.map((c) => ({ label: c.label, hint: "Inhalte", href: `/collections/${c.key}`, icon: Library })),
-    ...(kern.role === "viewer"
+    ...kern.config.collections.map((c) => ({ label: c.label, hint: "Sammlungen", href: `/collections/${c.key}`, icon: Library })),
+    ...(!kern.permissions.includes("entries.create")
       ? []
       : kern.config.collections.map((c) => ({ label: `${c.singular} anlegen`, hint: c.label, href: `/collections/${c.key}/new`, icon: Plus }))),
-    ...kern.config.globals.map((g) => ({ label: g.label, hint: "Global", href: "/globals", icon: Globe })),
+    ...kern.config.globals.map((g) => ({ label: g.label, hint: "Informationen", href: `/website?key=${encodeURIComponent(g.key)}`, icon: Globe })),
+    ...searchableSettings(kern).map(({ label, value, keywords, hint }) => ({ label, href: value, keywords, hint: hint ? "Einstellungen · " + hint : "Einstellungen", icon: Settings })),
+    ...(kern.pluginLinks ?? []).map(plugin => ({ label: plugin.name, href: "/plugins/" + encodeURIComponent(plugin.id), hint: "Plugin", icon: pluginIcon(plugin.icon) })),
     ...allNavItems
-      .filter((item) => item.href !== "/styleguide" && (!item.assistant || kern.assistantPage))
+      .filter((item) => item.href !== "/styleguide" && item.href !== "/settings?tab=team" && showNavItem(item, kern))
       .map((item) => ({ label: item.label, hint: "Bereich", href: item.href, icon: item.icon })),
   ];
 }
 
-export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+const SearchContext = createContext<(() => void) | null>(null);
+
+export function SearchProvider({ children }: { children: React.ReactNode }) {
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((open) => !open);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <SearchContext value={() => setSearchOpen(true)}>
+      {children}
+      <CommandPalette open={searchOpen} onOpenChange={setSearchOpen} />
+    </SearchContext>
+  );
+}
+
+export function SearchButton({ className }: { className?: string }) {
+  const open = use(SearchContext);
+  return (
+    <Tooltip label="Suchen (⌘K)">
+      <button type="button" aria-label="Suchen" onClick={open ?? undefined} className={buttonStyles({ variant: "ghost", size: "icon", className })}>
+        <Search strokeWidth={1.75} />
+      </button>
+    </Tooltip>
+  );
+}
+
+function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -38,12 +80,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   const entries = useEntries();
   const q = query.trim().toLowerCase();
-  const results = entries.filter((entry) => entry.label.toLowerCase().includes(q) || entry.hint.toLowerCase().includes(q)).slice(0, 50);
+  const results = entries.filter((entry) => entry.label.toLowerCase().includes(q) || entry.hint.toLowerCase().includes(q) || entry.keywords?.toLowerCase().includes(q)).slice(0, 50);
 
   function go(entry: Entry | undefined) {
     if (!entry) return;
     onOpenChange(false);
-    router.push(entry.href);
+    if (!followSettingAnchor(entry.href)) router.push(entry.href);
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -90,7 +132,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               aria-autocomplete="list"
               aria-activedescendant={results.length > 0 ? `${listId}-${active}` : undefined}
               aria-label="Suchen"
-              placeholder="Seiten, Inhalte und Bereiche durchsuchen…"
+              placeholder="Seiten, Sammlungen und Bereiche durchsuchen…"
               className="h-full flex-1 bg-transparent text-base outline-none placeholder:text-muted"
             />
             <kbd className="rounded-md border border-border px-1.5 text-xs font-medium text-muted">Esc</kbd>

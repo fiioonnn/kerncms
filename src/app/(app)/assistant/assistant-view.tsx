@@ -81,9 +81,11 @@ export function AssistantView({ siteName }: { siteName: string }) {
       {/* Chats: always on desktop, as its own view on small screens */}
       <aside className={cn("w-full shrink-0 flex-col border-r border-border bg-surface lg:flex lg:w-72", mobileList ? "flex" : "hidden")}>
         <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-2">
-          <Button variant="ghost" size="icon" aria-label="Zurück zum Chat" className="size-10 lg:hidden" onClick={() => setMobileList(false)}>
-            <ArrowLeft strokeWidth={1.75} />
-          </Button>
+          <Tooltip label="Zurück zum Chat">
+            <Button variant="ghost" size="icon" aria-label="Zurück zum Chat" className="size-10 lg:hidden" onClick={() => setMobileList(false)}>
+              <ArrowLeft strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
           <h2 className="flex-1 px-2 text-[15px] font-semibold">Chats</h2>
           {newChatButton}
         </div>
@@ -92,9 +94,11 @@ export function AssistantView({ siteName }: { siteName: string }) {
 
       <section className={cn("min-w-0 flex-1 flex-col", mobileList ? "hidden lg:flex" : "flex")}>
         <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-4">
-          <Button variant="ghost" size="icon" aria-label="Alle Chats" className="size-10 lg:hidden" onClick={() => setMobileList(true)}>
-            <MessagesSquare strokeWidth={1.75} />
-          </Button>
+          <Tooltip label="Alle Chats">
+            <Button variant="ghost" size="icon" aria-label="Alle Chats" className="size-10 lg:hidden" onClick={() => setMobileList(true)}>
+              <MessagesSquare strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
           <Sparkles className="mx-2 hidden size-5 shrink-0 text-accent lg:block" strokeWidth={1.75} />
           <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{chat.title ?? "KI-Assistent"}</h1>
           <span className="lg:hidden">{newChatButton}</span>
@@ -175,9 +179,11 @@ export function AssistantView({ siteName }: { siteName: string }) {
                 </Button>
               </Tooltip>
             ) : (
-              <Button type="submit" size="icon" aria-label="Senden" className="size-10 rounded-xl" disabled={!draft.trim() || chat.loading}>
-                <ArrowUp />
-              </Button>
+              <Tooltip label="Senden">
+                <Button type="submit" size="icon" aria-label="Senden" className="size-10 rounded-xl" disabled={!draft.trim() || chat.loading}>
+                  <ArrowUp />
+                </Button>
+              </Tooltip>
             )}
           </div>
           <p className="mx-auto mt-2 w-full max-w-3xl px-1 text-xs text-muted">Enter sendet, Umschalt+Enter macht eine neue Zeile.</p>

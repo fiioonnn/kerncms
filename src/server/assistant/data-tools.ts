@@ -1,13 +1,13 @@
 import "server-only";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
-import { approvals, deploys, formSubmissions, memberships, seoKeywords, users } from "@/db/schema";
+import { approvals, deploys, formSubmissions, memberships, seoKeywords, siteRoles, users } from "@/db/schema";
 import { scoreSeo } from "@/lib/seo";
 import { analyticsSummary } from "../analytics";
 import { getChangeSet, listEntries, listPages } from "../content";
 import { git, log, uncommittedFiles, unpublishedFiles } from "../git";
 import { analyzePreview } from "../seo/analyze";
-import { hasRole } from "../sites";
+import { can, mayReadSiteFile } from "@/lib/permissions";
 import { int, json, str, ToolError, type ToolDef } from "./tool-kit";
 
 /*
@@ -35,8 +35,11 @@ export const DATA_TOOLS: ToolDef[] = [
             return { key: c.key, label: c.label, path: c.path, entries: entries.length, notLive: entries.filter((e) => e.status !== "live").length };
           }),
         ),
-        db.select({ name: users.name, role: memberships.role }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(eq(memberships.siteId, ctx.siteId)),
-        hasRole(ctx.role, "editor")
+        can(ctx, "team.read") ? db.select({ name: users.name, role: memberships.role, customName: siteRoles.name }).from(memberships)
+          .innerJoin(users, eq(users.id, memberships.userId))
+          .leftJoin(siteRoles, and(eq(siteRoles.siteId, memberships.siteId), eq(siteRoles.id, memberships.customRoleId)))
+          .where(eq(memberships.siteId, ctx.siteId)) : [],
+        can(ctx, "forms.read")
           ? db
               .select({ id: formSubmissions.id })
               .from(formSubmissions)
@@ -68,6 +71,7 @@ export const DATA_TOOLS: ToolDef[] = [
     },
     label: (a) => `Liest die Statistiken (${typeof a.days === "number" ? a.days : 30} Tage)`,
     async run(ctx, args) {
+      if (!can(ctx, "analytics.read")) throw new ToolError("Kein Zugriff auf Statistiken.");
       if (!ctx.site.analyticsEnabled) return "Die Statistiken sind für diese Website ausgeschaltet (Einstellungen → Statistiken). Es gibt keine Daten.";
       const days = int(args, "days", 30, 1, 365);
       const summary = await analyticsSummary(ctx.siteId, days, ctx.site.analyticsPersonal);
@@ -91,7 +95,7 @@ export const DATA_TOOLS: ToolDef[] = [
     },
     label: () => "Liest die Formular-Nachrichten",
     async run(ctx, args) {
-      if (!hasRole(ctx.role, "editor")) throw new ToolError("Formular-Nachrichten dürfen nur Redakteure, Admins und Inhaber sehen.");
+      if (!can(ctx, "forms.read")) throw new ToolError("Du darfst keine Formular-Nachrichten lesen.");
       const form = str(args, "form", false);
       const days = int(args, "days", 0, 0, 3650);
       const conditions = [eq(formSubmissions.siteId, ctx.siteId)];
@@ -137,9 +141,9 @@ export const DATA_TOOLS: ToolDef[] = [
         unpublishedFiles(ctx.dir, ctx.site.branch),
       ]);
       return json({
-        versions: entries.map((e) => ({ sha: e.sha.slice(0, 8), author: e.author, date: e.date, message: e.message, files: e.files.slice(0, 20), live: live.has(e.sha) })),
+        versions: entries.map((e) => ({ sha: e.sha.slice(0, 8), author: e.author, date: e.date, message: e.message, files: e.files.filter(file => mayReadSiteFile(ctx, file)).slice(0, 20), live: live.has(e.sha) })),
         deploys: deployRows.map((d) => ({ status: d.status, message: d.message, at: d.createdAt.toISOString(), finishedAt: d.finishedAt?.toISOString() ?? null })),
-        notLiveYet: { unsaved, unpublished },
+        notLiveYet: { unsaved: unsaved.filter(file => mayReadSiteFile(ctx, file)), unpublished: unpublished.filter(item => mayReadSiteFile(ctx, item.file)) },
       });
     },
   },

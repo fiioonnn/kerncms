@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import type { MediaFolder } from "@/lib/collection-appearance";
 import type { MediaItem } from "@/lib/kern-types";
 import { useOptionalKern } from "./kern-provider";
 
@@ -10,7 +11,7 @@ import { useOptionalKern } from "./kern-provider";
 let cachedSite: string | null = null;
 let activeSite: string | null = null;
 let items: MediaItem[] | null = null;
-let folders: string[] | null = null;
+let folders: MediaFolder[] | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -20,10 +21,10 @@ function emit() {
 
 export function reloadMedia() {
   const requestedFor = activeSite;
-  const json = (url: string) => fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))));
-  loading = Promise.all([json("/api/media/list"), json("/api/media/list?folders=1")])
-    .then(([data, folderList]: [MediaItem[], string[]]) => {
-      if (requestedFor !== activeSite) return; // the site changed while loading
+  const json = (url: string) => fetch(url, { cache: "no-store", headers: { "x-kern-site": requestedFor ?? "" } }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))));
+  const request = Promise.all([json("/api/media/list"), json("/api/media/list?folders=styled")])
+    .then(([data, folderList]: [MediaItem[], MediaFolder[]]) => {
+      if (requestedFor !== activeSite || request !== loading) return; // the site changed while loading
       cachedSite = requestedFor;
       items = data;
       folders = folderList;
@@ -31,9 +32,10 @@ export function reloadMedia() {
     })
     .catch(() => {})
     .finally(() => {
-      loading = null;
+      if (request === loading) loading = null;
     });
-  return loading;
+  loading = request;
+  return request;
 }
 
 /** A file from the last loaded list (e.g. right after an upload). */
@@ -44,14 +46,15 @@ export function mediaItemByName(name: string) {
 /** Keeps the module in step with the site on screen and forgets another site's list. */
 function useActiveSite() {
   const siteId = useOptionalKern()?.site.id ?? null;
-  if (activeSite !== siteId) {
+  useLayoutEffect(() => {
+    if (activeSite === siteId) return;
     activeSite = siteId;
+    loading = null;
     if (cachedSite !== siteId) {
       items = null;
       folders = null;
-      loading = null;
     }
-  }
+  }, [siteId]);
   return siteId;
 }
 
@@ -90,7 +93,7 @@ export async function uploadMedia(files: File[], folder?: string) {
   const form = new FormData();
   for (const file of files) form.append("file", file);
   if (folder) form.append("folder", folder);
-  const res = await fetch("/api/media/upload", { method: "POST", body: form });
+  const res = await fetch("/api/media/upload", { method: "POST", body: form, headers: { "x-kern-site": activeSite ?? "" } });
   const data = (await res.json()) as { ok: boolean; names?: string[]; error?: string };
   if (!data.ok) throw new Error(data.error ?? "Hochladen fehlgeschlagen.");
   await reloadMedia();

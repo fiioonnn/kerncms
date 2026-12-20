@@ -190,16 +190,18 @@ function authorEnv(author: Author): Record<string, string> {
 /** Files changed in the worktree but not committed yet, relative to `dir` (only those inside it). */
 export async function uncommittedFiles(dir: string) {
   const prefix = await repoPrefix(dir);
-  // Porcelain paths are always relative to the repository root.
-  const out = await git(dir, ["status", "--porcelain", "-uall", ...(prefix ? ["--", "."] : [])]);
-  return out
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.slice(3).replace(/^"|"$/g, ""))
-    .map((file) => (file.includes(" -> ") ? file.split(" -> ")[1] : file))
-    .filter((file) => file.startsWith(prefix))
-    .map((file) => file.slice(prefix.length))
-    .filter((file) => file !== "node_modules");
+  // NUL separators preserve non-ASCII names, spaces and literal arrows. For
+  // renames the destination comes first, then the original path without status.
+  const out = await git(dir, ["status", "--porcelain", "-z", "-uall", ...(prefix ? ["--", "."] : [])]);
+  const rows = out.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < rows.length - 1; i++) {
+    const row = rows[i];
+    const file = row.slice(3);
+    if (/[RC]/.test(row.slice(0, 2))) i++;
+    if (file.startsWith(prefix) && file !== prefix + "node_modules") files.push(file.slice(prefix.length));
+  }
+  return files;
 }
 
 /** Commits the given files (or everything) on the draft branch. Returns the new commit or null if nothing changed. */
@@ -211,9 +213,9 @@ export async function commit(dir: string, message: string, author: Author, files
   const paths = files ? files.filter((f) => f !== "node_modules" && !f.startsWith("node_modules/")) : ["."];
   if (paths.length === 0) return null;
   // A path that is neither on disk nor in the index (deletion already staged) would make git add fail.
-  const indexed = files ? new Set((await git(dir, ["ls-files", "-z", "--", ...paths])).split("\0").filter(Boolean)) : null;
+  const indexed = files ? new Set((await git(dir, ["--literal-pathspecs", "ls-files", "-z", "--", ...paths])).split("\0").filter(Boolean)) : null;
   const addable = indexed ? paths.filter((p) => indexed.has(p) || existsSync(path.join(dir, p))) : paths;
-  if (addable.length > 0) await git(dir, ["add", "-A", "--", ...addable]);
+  if (addable.length > 0) await git(dir, ["--literal-pathspecs", "add", "-A", "--", ...addable]);
   await git(dir, ["reset", "-q", "--", "node_modules"]).catch(() => {});
   const staged = await git(dir, ["diff", "--cached", "--name-only"]);
   if (!staged.trim()) return null;
@@ -225,22 +227,29 @@ export async function commit(dir: string, message: string, author: Author, files
 export async function discard(dir: string, files: string[]) {
   if (files.length === 0) return;
   for (const file of files) {
-    const tracked = await git(dir, ["ls-files", "--", file]);
-    if (tracked.trim()) await git(dir, ["checkout", "HEAD", "--", file]);
-    else await git(dir, ["clean", "-fq", "--", file]);
+    const tracked = await git(dir, ["--literal-pathspecs", "ls-files", "--", file]);
+    if (tracked.trim()) await git(dir, ["--literal-pathspecs", "checkout", "HEAD", "--", file]);
+    else await git(dir, ["--literal-pathspecs", "clean", "-fq", "--", file]);
   }
 }
 
 /** Files that differ between the live branch and the draft branch (committed), relative to `dir`. */
+export async function draftChanges(dir: string, liveBranch: string) {
+  const out = await git(dir, ["diff", "--name-status", "-z", "--relative", `${liveBranch}...${DRAFT_BRANCH}`]);
+  const parts = out.split("\0");
+  const changes: { status: "A" | "M" | "D" | "R"; file: string; original?: string }[] = [];
+  for (let i = 0; i < parts.length - 1;) {
+    const code = parts[i++][0];
+    const original = code === "R" || code === "C" ? parts[i++] : undefined;
+    const file = parts[i++];
+    const status = code === "A" || code === "C" ? "A" : code === "R" || code === "D" ? code : "M";
+    changes.push({ status, file, original });
+  }
+  return changes;
+}
+
 export async function unpublishedFiles(dir: string, liveBranch: string) {
-  const out = await git(dir, ["diff", "--name-status", "--relative", `${liveBranch}...${DRAFT_BRANCH}`]);
-  return out
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [status, ...rest] = line.split("\t");
-      return { status: status[0] as "A" | "M" | "D" | "R", file: rest.at(-1)! };
-    });
+  return (await draftChanges(dir, liveBranch)).map(({ status, file }) => ({ status, file }));
 }
 
 /** Brings changes developers pushed to the live branch into the draft. */
@@ -313,7 +322,7 @@ export type LogEntry = { sha: string; author: string; email: string; date: strin
 export async function log(dir: string, opts: { ref?: string; file?: string; limit?: number; skip?: number } = {}) {
   const prefix = await repoPrefix(dir);
   const args = [
-    "log",
+    "--literal-pathspecs", "log",
     "--relative",
     opts.ref ?? "HEAD",
     `--max-count=${opts.limit ?? 50}`,

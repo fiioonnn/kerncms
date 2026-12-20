@@ -1,7 +1,8 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import { useState, useTransition } from "react";
-import { Ban, KeyRound, Loader2, MoreHorizontal, Search, Shield, ShieldOff, Trash2, UserCheck, Users } from "lucide-react";
+import { Ban, Puzzle, KeyRound, Loader2, MoreHorizontal, Search, Shield, ShieldOff, Trash2, UserCheck, Users } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Avatar, Badge, Card, Table, Td, Th } from "@/components/ui/display";
@@ -11,7 +12,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { formatWhen } from "@/lib/admin-format";
 import { roleLabels, type RoleName } from "@/lib/kern-types";
-import { deleteUser, setMembershipRole, setUserAdmin, setUserDisabled } from "@/server/actions/admin";
+import { deleteUser, setPluginAccess, setMembershipRole, setUserAdmin, setUserDisabled } from "@/server/actions/admin";
 import { roleItems } from "../_components/invite-dialog";
 import { SearchInput } from "../_components/shared";
 
@@ -20,15 +21,16 @@ type User = {
   name: string;
   email: string;
   isAdmin: boolean;
+  pluginAccess: boolean;
   disabled: boolean;
   lastLogin: string | null;
-  sites: { id: string; name: string; role: RoleName }[];
+  sites: { id: string; name: string; role: RoleName; customName: string | null }[];
 };
 type Site = { id: string; name: string; customer: string | null };
 
-type Confirm = { kind: "admin" | "disable" | "delete"; user: User } | null;
+type Confirm = { kind: "admin" | "plugins" | "disable" | "delete"; user: User } | null;
 
-export function UsersTable({ me, users, sites }: { me: string; users: User[]; sites: Site[] }) {
+export function UsersTable({ superAdmin, me, users, sites }: { superAdmin: boolean; me: string; users: User[]; sites: Site[] }) {
   const [query, setQuery] = useState("");
   // Kept after closing so the dialog keeps its text during the close animation.
   const [confirm, setConfirmState] = useState<Confirm>(null);
@@ -57,7 +59,9 @@ export function UsersTable({ me, users, sites }: { me: string; users: User[]; si
   function runConfirm() {
     if (!confirm) return;
     const { kind, user } = confirm;
-    if (kind === "admin") {
+    if (kind === "plugins") {
+      act(user, () => setPluginAccess(user.id, !user.pluginAccess), "Plugin-Zugriff aktualisiert", "Ändern fehlgeschlagen");
+    } else if (kind === "admin") {
       const next = !user.isAdmin;
       act(user, () => setUserAdmin(user.id, next), next ? `${user.name} ist jetzt Admin` : `${user.name} ist kein Admin mehr`, "Ändern fehlgeschlagen");
     } else if (kind === "disable") {
@@ -105,6 +109,7 @@ export function UsersTable({ me, users, sites }: { me: string; users: User[]; si
                                 Admin
                               </Badge>
                             )}
+                            {superAdmin && (self || user.pluginAccess) && <Badge className="h-6 px-2 text-xs">Plugins</Badge>}
                             {user.disabled && (
                               <Badge tone="danger" className="h-6 px-2 text-xs">
                                 <Ban className="size-3" />
@@ -122,7 +127,7 @@ export function UsersTable({ me, users, sites }: { me: string; users: User[]; si
                           {user.sites.map((s) => (
                             <Badge key={s.id}>
                               {s.name}
-                              <span className="text-muted">· {roleLabels[s.role]}</span>
+                              <span className="text-muted">· {s.customName ?? roleLabels[s.role]}</span>
                             </Badge>
                           ))}
                         </span>
@@ -133,13 +138,20 @@ export function UsersTable({ me, users, sites }: { me: string; users: User[]; si
                     <Td suppressHydrationWarning className="hidden text-muted md:table-cell">{user.lastLogin ? formatWhen(user.lastLogin) : "Noch nie"}</Td>
                     <Td className="w-0 text-right">
                       <Menu>
-                        <MenuTrigger aria-label={`Aktionen für ${user.name}`} className={buttonStyles({ variant: "ghost", size: "icon" })} disabled={busy === user.id}>
-                          {busy === user.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal strokeWidth={1.75} />}
-                        </MenuTrigger>
+                        <Tooltip label={`Aktionen für ${user.name}`}>
+                          <MenuTrigger aria-label={`Aktionen für ${user.name}`} className={buttonStyles({ variant: "ghost", size: "icon" })} disabled={busy === user.id}>
+                            {busy === user.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal strokeWidth={1.75} />}
+                          </MenuTrigger>
+                        </Tooltip>
                         <MenuContent>
                           <MenuItem icon={KeyRound} onClick={() => setAccess(user)}>
                             Zugriff bearbeiten
                           </MenuItem>
+                          {superAdmin && !self && (
+                            <MenuItem icon={Puzzle} onClick={() => setConfirm({ kind: "plugins", user })}>
+                              {user.pluginAccess ? "Plugin-Zugriff entziehen" : "Plugin-Zugriff geben"}
+                            </MenuItem>
+                          )}
                           <MenuItem icon={user.isAdmin ? ShieldOff : Shield} disabled={self} onClick={() => setConfirm({ kind: "admin", user })}>
                             {user.isAdmin ? "Admin-Rechte entziehen" : "Admin-Rechte geben"}
                           </MenuItem>
@@ -176,7 +188,12 @@ export function UsersTable({ me, users, sites }: { me: string; users: User[]; si
   );
 }
 
-function confirmTexts(kind: "admin" | "disable" | "delete", user: User) {
+function confirmTexts(kind: "admin" | "plugins" | "disable" | "delete", user: User) {
+  if (kind === "plugins") {
+    return user.pluginAccess
+      ? { title: "Plugin-Zugriff entziehen?", description: user.name + " verliert den Zugriff auf die Plugin-Verwaltung. Installierte Plugins bleiben bestehen.", confirm: "Zugriff entziehen", danger: true }
+      : { title: "Plugin-Zugriff geben?", description: user.name + " darf auf allen zugänglichen Websites Plugins sehen, installieren und deinstallieren. Dabei können Inhalte und Plugin-Daten gelöscht werden.", confirm: "Zugriff geben", danger: false };
+  }
   if (kind === "admin") {
     return user.isAdmin
       ? { title: `${user.name} die Admin-Rechte entziehen?`, description: "Die Person sieht danach nur noch die Websites, zu denen sie eingeladen wurde, und kommt nicht mehr in den Admin-Bereich.", confirm: "Rechte entziehen", danger: true }
@@ -206,7 +223,7 @@ function AccessDialog({ user, sites, onClose }: { user: User | null; sites: Site
 }
 
 function AccessBody({ user, sites }: { user: User; sites: Site[] }) {
-  const [roles, setRoles] = useState<Record<string, string>>(() => Object.fromEntries(user.sites.map((s) => [s.id, s.role])));
+  const [roles, setRoles] = useState<Record<string, string>>(() => Object.fromEntries(user.sites.map((s) => [s.id, s.customName ? "custom" : s.role])));
   const [saving, setSaving] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const items = [{ value: NO_ACCESS, label: "Kein Zugriff" }, ...roleItems];
@@ -234,7 +251,7 @@ function AccessBody({ user, sites }: { user: User; sites: Site[] }) {
       description={
         user.isAdmin
           ? "Als Admin kann die Person ohnehin alle Websites öffnen. Hier legst du fest, in welchen Teams sie geführt wird."
-          : "Auf welchen Websites die Person mit welcher Rolle arbeitet. Änderungen gelten sofort."
+          : "Auf welchen Websites die Person mit welcher Rolle arbeitet. Änderungen gelten sofort. Zusatzrechte bleiben bei einem Rollenwechsel erhalten."
       }
       size="lg"
       footer={<DialogClose className={buttonStyles()}>Fertig</DialogClose>}
@@ -254,7 +271,7 @@ function AccessBody({ user, sites }: { user: User; sites: Site[] }) {
               </span>
               <Select
                 aria-label={`Rolle auf ${site.name}`}
-                items={items}
+                items={roles[site.id] === "custom" ? [{ value: "custom", label: user.sites.find(s => s.id === site.id)?.customName ?? "Eigene Rolle" }, ...items] : items}
                 value={roles[site.id] ?? NO_ACCESS}
                 onValueChange={(v) => change(site, v)}
                 disabled={saving !== null}

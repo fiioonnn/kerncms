@@ -1,8 +1,11 @@
 "use client";
 
+import { PluginBadge } from "@/components/kern/plugin-badge";
+
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowDown, ArrowUp, Copy, EllipsisVertical, GripVertical, Pencil, Trash2 } from "lucide-react";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { buttonStyles } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/overlay";
 import { cn } from "@/lib/utils";
 import type { BlockData, BlockDef } from "@/lib/kern-types";
@@ -16,7 +19,7 @@ function focusRow(id: string) {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-outline-id="${id}"]`)?.focus());
 }
 
-const rowButton = "size-9 rounded-lg text-muted hover:text-foreground [&_svg]:size-[18px]";
+export const rowButton = "size-9 rounded-lg text-muted hover:text-foreground [&_svg]:size-[18px]";
 
 /**
  * Outline of all blocks: click to select, drag to reorder, duplicate or remove
@@ -71,7 +74,7 @@ export function BlockOutline({
   if (blocks.length === 0) {
     return (
       <>
-        <p className="px-2 py-10 text-center text-[15px] text-muted">Noch keine Blöcke auf dieser Seite.</p>
+        <p className="px-2 py-10 text-center text-[15px] text-muted">Noch keine Seitenbereiche.</p>
         {live}
       </>
     );
@@ -80,7 +83,7 @@ export function BlockOutline({
   return (
     <>
       <ul
-        aria-label="Blöcke der Seite"
+        aria-label="Seitenbereiche"
         className="flex flex-col gap-1"
         onDragOver={(e) => {
           if (dragId) e.preventDefault();
@@ -137,7 +140,7 @@ export function BlockOutline({
               )}
               <div
                 className={cn(
-                  "group flex h-16 items-center gap-1 rounded-xl pr-1.5 pl-1 transition-colors",
+                  "flex h-14 items-center gap-1 rounded-xl pr-1.5 pl-3 transition-colors",
                   selected ? "bg-accent-soft" : "hover:bg-subtle",
                   dragId === block.id && "opacity-40",
                 )}
@@ -161,65 +164,30 @@ export function BlockOutline({
                   >
                     <BlockIcon name={def?.icon} className="size-[18px]" strokeWidth={1.75} />
                   </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="truncate text-[15px] font-medium">{meta.label}</span>
-                    <span className="truncate text-sm text-muted">{summary}</span>
+                    <PluginBadge name={def?.pluginName} />
                   </span>
                 </button>
-                {/* Actions appear on hover, focus or selection, so names keep their room. */}
-                <div
-                  className={cn(
-                    "hidden shrink-0 items-center group-focus-within:flex group-hover:flex [@media(hover:none)]:flex",
-                    selected && "flex",
-                  )}
-                >
-                  <Tooltip label="Nach oben">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`${meta.label} nach oben`}
-                      disabled={index === 0}
-                      onClick={() => step(index, -1)}
-                      className={rowButton}
+                <Menu>
+                  <Tooltip label="Weitere Aktionen">
+                    <MenuTrigger
+                      aria-label={`Aktionen für ${meta.label}`}
+                      className={buttonStyles({ variant: "ghost", size: "icon", className: rowButton })}
                     >
-                      <ArrowUp strokeWidth={1.75} />
-                    </Button>
+                      <EllipsisVertical strokeWidth={1.75} />
+                    </MenuTrigger>
                   </Tooltip>
-                  <Tooltip label="Nach unten">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`${meta.label} nach unten`}
-                      disabled={index === blocks.length - 1}
-                      onClick={() => step(index, 1)}
-                      className={rowButton}
-                    >
-                      <ArrowDown strokeWidth={1.75} />
-                    </Button>
-                  </Tooltip>
-                  <Tooltip label="Duplizieren">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`${meta.label} duplizieren`}
-                      onClick={() => onDuplicate(block.id)}
-                      className={rowButton}
-                    >
-                      <Copy strokeWidth={1.75} />
-                    </Button>
-                  </Tooltip>
-                  <Tooltip label="Entfernen">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`${meta.label} entfernen`}
-                      onClick={() => onRemove(block.id)}
-                      className="size-9 rounded-lg text-muted hover:bg-danger-soft hover:text-danger [&_svg]:size-[18px]"
-                    >
-                      <Trash2 strokeWidth={1.75} />
-                    </Button>
-                  </Tooltip>
-                </div>
+                  <MenuContent>
+                    <MenuItem icon={Pencil} onClick={() => onOpen(block.id)}>Bearbeiten</MenuItem>
+                    <MenuSeparator />
+                    <MenuItem icon={ArrowUp} disabled={index === 0} onClick={() => step(index, -1)}>Nach oben</MenuItem>
+                    <MenuItem icon={ArrowDown} disabled={index === blocks.length - 1} onClick={() => step(index, 1)}>Nach unten</MenuItem>
+                    <MenuItem icon={Copy} onClick={() => onDuplicate(block.id)}>Duplizieren</MenuItem>
+                    <MenuSeparator />
+                    <MenuItem icon={Trash2} danger onClick={() => onRemove(block.id)}>Entfernen</MenuItem>
+                  </MenuContent>
+                </Menu>
               </div>
             </li>
           );

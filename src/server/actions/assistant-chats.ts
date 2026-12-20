@@ -8,8 +8,8 @@ import { getWorkspace } from "../sites";
 /* The signed-in person's chats with the AI assistant on the current site. */
 
 async function assistantWorkspace() {
-  const ws = await getWorkspace("viewer");
-  if (!(await assistantFor(ws.user, ws.role))) throw new Error("Der KI-Assistent ist für dich nicht freigeschaltet.");
+  const ws = await getWorkspace("assistant.use");
+  if (!(await assistantFor(ws))) throw new Error("Der KI-Assistent ist für dich nicht freigeschaltet.");
   return ws;
 }
 

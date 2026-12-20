@@ -1,6 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formSubmissions } from "@/db/schema";
+import { inboxForms } from "@/server/inbox-forms";
 import { getWorkspace } from "@/server/sites";
 
 function csvCell(value: string) {
@@ -8,9 +9,11 @@ function csvCell(value: string) {
 }
 
 export async function GET(request: Request) {
-  const ws = await getWorkspace("editor");
+  const ws = await getWorkspace();
+  if (!ws.permissions.includes("forms.export")) return new Response("Keine Berechtigung", { status: 403 });
   const formKey = new URL(request.url).searchParams.get("form");
-  const form = ws.config.forms.find((f) => f.key === formKey) ?? ws.config.forms[0];
+  const forms = inboxForms(ws.site.id, ws.config.forms);
+  const form = forms.find((f) => f.key === formKey) ?? forms[0];
   if (!form) return new Response("Kein Formular", { status: 404 });
   const rows = await db
     .select()

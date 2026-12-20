@@ -1,10 +1,11 @@
 "use client";
 
+import { Tooltip } from "@/components/ui/overlay";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { ArrowLeft, Bot, Building2, Globe, LayoutDashboard, Menu as MenuIcon, Sparkles, Users, Waypoints, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, Building2, Globe, LayoutDashboard, Menu as MenuIcon, Puzzle, Sparkles, Users, Waypoints, X, type LucideIcon } from "lucide-react";
 import { Logo } from "@/components/auth/auth-shell";
 import { buttonStyles } from "@/components/ui/button";
 import { Avatar, Badge } from "@/components/ui/display";
@@ -18,6 +19,7 @@ const items: Item[] = [
   { label: "Kunden", href: "/admin/customers", icon: Building2 },
   { label: "Websites", href: "/admin/sites", icon: Globe },
   { label: "Nutzer", href: "/admin/users", icon: Users },
+  { label: "Plugins", href: "/admin/plugins", icon: Puzzle },
   { label: "GitHub", href: "/admin/github", icon: GithubIcon },
   { label: "Aquisa", href: "/admin/aquisa", icon: Waypoints },
   { label: "KI-Assistent", href: "/admin/ai", icon: Bot },
@@ -29,7 +31,7 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-type Me = { name: string; email: string };
+type Me = { isSuperAdmin: boolean; name: string; email: string };
 
 function NavContent({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -46,6 +48,7 @@ function NavContent({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
 
       <nav aria-label="Admin" className="flex flex-1 flex-col gap-1 overflow-y-auto px-4 pb-3">
         {items.map((item) => {
+          if (item.href === "/admin/plugins" && !me.isSuperAdmin) return null;
           const active = isActive(pathname, item.href);
           return (
             <Link
@@ -97,16 +100,20 @@ export function AdminMobileBar({ me }: { me: Me }) {
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-surface px-4 lg:hidden">
       <BaseDialog.Root open={open} onOpenChange={setOpen}>
-        <BaseDialog.Trigger aria-label="Menü öffnen" className={buttonStyles({ variant: "ghost", size: "icon" })}>
-          <MenuIcon strokeWidth={1.75} />
-        </BaseDialog.Trigger>
+        <Tooltip label="Menü öffnen">
+          <BaseDialog.Trigger aria-label="Menü öffnen" className={buttonStyles({ variant: "ghost", size: "icon" })}>
+            <MenuIcon strokeWidth={1.75} />
+          </BaseDialog.Trigger>
+        </Tooltip>
         <BaseDialog.Portal>
           <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop/30 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 lg:hidden" />
           <BaseDialog.Popup className="fixed inset-y-0 left-0 z-50 flex w-[min(20rem,calc(100vw-3rem))] flex-col bg-surface shadow-popover outline-none transition-transform duration-200 ease-out data-ending-style:-translate-x-full data-starting-style:-translate-x-full lg:hidden">
             <BaseDialog.Title className="sr-only">Admin-Navigation</BaseDialog.Title>
-            <BaseDialog.Close aria-label="Menü schließen" className={buttonStyles({ variant: "ghost", size: "icon", className: "absolute top-2.5 right-2.5 size-10" })}>
-              <X strokeWidth={1.75} />
-            </BaseDialog.Close>
+            <Tooltip label="Menü schließen">
+              <BaseDialog.Close aria-label="Menü schließen" className={buttonStyles({ variant: "ghost", size: "icon", className: "absolute top-2.5 right-2.5 size-10" })}>
+                <X strokeWidth={1.75} />
+              </BaseDialog.Close>
+            </Tooltip>
             <NavContent me={me} onNavigate={() => setOpen(false)} />
           </BaseDialog.Popup>
         </BaseDialog.Portal>

@@ -89,12 +89,12 @@ export async function startPublish(site: Site, dir: string, config: KernConfig, 
 
       await db.update(deploys).set({ status: "done", finishedAt: new Date() }).where(eq(deploys.id, deploy.id));
       await releaseCleanup(site.id);
-      await notify(site.id, null, "deploy", `${author.name} hat „${message}“ veröffentlicht`, "/history");
+      await notify(site.id, null, "deploy", `${author.name} hat „${message}“ veröffentlicht`, "/website?tab=history");
     } catch (error) {
       const err = error as Error & { log?: string };
       await setStep(current, "failed", err.log ?? err.message);
       await db.update(deploys).set({ status: "failed", finishedAt: new Date() }).where(eq(deploys.id, deploy.id));
-      await notify(site.id, author.id, "deploy", `Veröffentlichen fehlgeschlagen: ${err.message}`, "/history");
+      await notify(site.id, author.id, "deploy", `Veröffentlichen fehlgeschlagen: ${err.message}`, "/website?tab=history");
     }
   });
 

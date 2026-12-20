@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { CircleAlert, CircleCheck, Eye, FileTerminal, Filter, Loader2, Undo2 } from "lucide-react";
 import { DiffDialog, useFileLabel, type DiffQuery } from "@/components/history/version-history";
-import { useCan } from "@/components/kern/kern-provider";
+import { mayChangeVersion } from "@/lib/permissions";
+import { useKern } from "@/components/kern/kern-provider";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/display";
@@ -33,7 +34,7 @@ export function FileFilterLabel({ file }: { file: string }) {
         <Filter className="size-3.5" />
         {label}
       </Badge>
-      <Link href="/history" className="text-sm font-medium text-accent hover:underline">
+      <Link href="/website?tab=history" className="text-sm font-medium text-accent hover:underline">
         Filter entfernen
       </Link>
     </span>
@@ -51,7 +52,8 @@ export function PendingChanges({
   unsaved: string[];
   unpublished: { file: string; status: keyof typeof statusLabel }[];
 }) {
-  const canEdit = useCan("editor");
+  const kern = useKern();
+  const canEdit = (file: string) => mayChangeVersion(kern, file, "draft.discard");
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<string[] | null>(null);
@@ -73,7 +75,7 @@ export function PendingChanges({
         <section className="flex flex-col">
           <div className="flex items-center justify-between gap-3 border-b border-border bg-subtle/60 px-6 py-2.5">
             <span className="text-sm font-medium text-muted">Nicht gespeichert</span>
-            {canEdit && unsaved.length > 1 && (
+            {unsaved.length > 1 && unsaved.every(canEdit) && (
               <Button variant="ghost" size="sm" disabled={pending} onClick={() => setConfirm(unsaved)}>
                 Alle verwerfen
               </Button>
@@ -95,7 +97,7 @@ export function PendingChanges({
                   <Eye strokeWidth={1.75} />
                 </Button>
               </Tooltip>
-              {canEdit && (
+              {canEdit(file) && (
                 <Button variant="secondary" size="sm" disabled={pending} onClick={() => setConfirm([file])}>
                   <Undo2 strokeWidth={1.75} />
                   Verwerfen

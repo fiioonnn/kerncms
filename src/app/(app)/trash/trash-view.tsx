@@ -6,13 +6,12 @@ import { Image as ImageIcon, LayoutPanelTop, Layers, RotateCcw, Trash2, type Luc
 import { useCan } from "@/components/kern/kern-provider";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
-import { Avatar, Badge, Card, PageHeader, Table, Td, Th } from "@/components/ui/display";
+import { Avatar, Badge, Card, Table, Td, Th } from "@/components/ui/display";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tooltip } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
 import { deleteFromTrash, emptyTrash, restoreFromTrash } from "@/server/actions/site";
 
-const RETENTION_DAYS = 30;
 
 const icons: Record<TrashRow["kind"], LucideIcon> = { page: LayoutPanelTop, media: ImageIcon, entry: Layers };
 
@@ -40,8 +39,8 @@ function DaysLeft({ days, date }: { days: number; date: string }) {
 }
 
 export function TrashView({ items }: { items: TrashRow[] }) {
-  const canRestore = useCan("editor");
-  const canDelete = useCan("admin");
+  const canRestore = useCan("trash.restore");
+  const canDelete = useCan("trash.delete");
   const router = useRouter();
   const [pendingDelete, setPendingDelete] = useState<TrashRow | null>(null);
   const [busy, startTransition] = useTransition();
@@ -57,11 +56,8 @@ export function TrashView({ items }: { items: TrashRow[] }) {
 
   return (
     <>
-      <PageHeader
-        title="Papierkorb"
-        description={`Gelöschte Inhalte bleiben ${RETENTION_DAYS} Tage hier und lassen sich bis dahin wiederherstellen.`}
-        actions={
-          canDelete &&
+      <div className="mb-5 flex flex-wrap items-center justify-end gap-3 empty:hidden">
+        {canDelete &&
           items.length > 0 && (
             <ConfirmDialog
               trigger={
@@ -77,9 +73,8 @@ export function TrashView({ items }: { items: TrashRow[] }) {
               danger
               onConfirm={() => act(emptyTrash, "Papierkorb geleert", `${items.length} ${items.length === 1 ? "Element" : "Elemente"} endgültig gelöscht.`)}
             />
-          )
-        }
-      />
+          )}
+      </div>
 
       <Card>
         {items.length === 0 ? (

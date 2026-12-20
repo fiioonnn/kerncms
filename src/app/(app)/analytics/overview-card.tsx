@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import { VisitorsChart } from "@/components/charts/visitors-chart";
+import { ChartColumn, ChartLine, Eye, Users, MessageCircle } from "lucide-react";
+import { SegmentedControl } from "@/components/ui/overlay";
 import { Card } from "@/components/ui/display";
+import { RangeControl } from "./range-control";
 import { cn } from "@/lib/utils";
 
 export type OverviewMetric = {
@@ -18,65 +21,60 @@ export type OverviewMetric = {
   chartLabel: string;
 };
 
-/** The four key numbers; the one picked drives the chart below. */
-export function OverviewCard({ metrics, currentLabel, previousLabel }: { metrics: OverviewMetric[]; currentLabel: string; previousLabel: string }) {
+export function OverviewCard({ metrics, period, previousLabel, notice, empty, live }: {
+  metrics: OverviewMetric[];
+  period: number | "today" | "24h";
+  previousLabel: string;
+  notice: React.ReactNode;
+  empty: boolean;
+  live: number;
+}) {
   const [active, setActive] = useState(metrics[0].key);
+  const [chart, setChart] = useState("line");
   const current = metrics.find((m) => m.key === active) ?? metrics[0];
 
   return (
-    <Card className="overflow-hidden">
-      <div
-        role="tablist"
-        aria-label="Kennzahl für das Diagramm"
-        className="grid grid-cols-2 divide-border border-b border-border lg:grid-cols-4 lg:divide-x max-lg:[&>*:nth-child(-n+2)]:border-b max-lg:[&>*:nth-child(odd)]:border-r"
-      >
-        {metrics.map((m) => {
-          const selected = m.key === current.key;
-          return (
-            <button
-              key={m.key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              title={m.help}
-              onClick={() => setActive(m.key)}
-              className={cn(
-                "relative flex min-w-0 cursor-pointer flex-col gap-0.5 px-5 py-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset",
-                selected ? "bg-subtle/60" : "hover:bg-subtle/40",
-              )}
-            >
-              <span className={cn("truncate text-sm", selected ? "font-medium text-foreground" : "text-muted")}>{m.label}</span>
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-2xl font-semibold tracking-tight tabular-nums">{m.value}</span>
-                {m.note}
-              </span>
-              {selected && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-accent" />}
-            </button>
-          );
-        })}
+    <>
+      <div role="group" aria-label="Kennzahl für das Diagramm" className="grid gap-3 sm:grid-cols-3 lg:col-span-2 lg:gap-6">
+        {metrics.map((m) => (
+          <button key={m.key} type="button" aria-pressed={m === current} title={m.help} onClick={() => setActive(m.key)}
+            className={cn("flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-surface px-5 py-4 text-left shadow-card transition-colors focus-visible:outline-accent sm:flex-col sm:items-start",
+              m === current ? "border-accent ring-1 ring-accent" : "border-border hover:border-border-strong")}>
+            <span className={cn("flex items-center gap-2 text-sm font-medium", m === current ? "text-accent" : "text-muted")}>
+              {m.key === "visitors" ? <Users className="size-4" /> : m.key === "views" ? <Eye className="size-4" /> : <MessageCircle className="size-4" />}
+              {m.label}
+            </span>
+            <span className="flex flex-wrap items-center gap-x-3">
+              <span className="text-3xl font-semibold tracking-tight tabular-nums">{m.value}</span>
+              {m.note}
+            </span>
+          </button>
+        ))}
       </div>
-      <div className="flex flex-col gap-2 px-5 pt-4 pb-5">
-        {/* Legend: two series, so name both; line style matches the chart. */}
-        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm text-muted">
-          <span className="flex items-center gap-2">
-            <span className="h-0.5 w-4 rounded-full bg-accent" />
-            {currentLabel}
-          </span>
-          <span className="flex items-center gap-2">
-            <span className="w-4 border-t-[1.5px] border-dashed border-muted/60" />
-            {previousLabel}
-          </span>
+      <Card className="min-w-0 overflow-hidden">
+        <div className="@container/controls flex flex-col gap-5 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col items-start @min-[36rem]/controls:flex-row @min-[36rem]/controls:items-center @min-[36rem]/controls:gap-2">
+              <h2 className="text-lg font-semibold tracking-tight">{current.label}</h2>
+              {live > 0 && <span className="flex items-center gap-1.5 text-xs text-muted"><span className="size-2 rounded-full bg-success" />{live} online</span>}
+            </div>
+            <div className="flex flex-1 items-center justify-between gap-2 @min-[21rem]/controls:justify-end">
+              <RangeControl period={period} />
+              <SegmentedControl compact label="Diagrammtyp" value={chart} onValueChange={setChart}
+                items={[{ value: "line", label: "Linie", icon: ChartLine }, { value: "bar", label: "Balken", icon: ChartColumn }]} />
+            </div>
+          </div>
+          {notice}
+          {empty ? (
+            <div role="status" className="grid h-36 place-items-center rounded-xl bg-subtle/50 text-sm text-muted">
+              Keine Besuche in diesem Zeitraum
+            </div>
+          ) : (
+            <VisitorsChart key={current.chartLabel} bars={chart === "bar"} height={204} data={current.data} unit={current.unit}
+              format={current.format} label={current.chartLabel} previousLabel={previousLabel} />
+          )}
         </div>
-        <VisitorsChart
-          key={current.key}
-          height={200}
-          data={current.data}
-          unit={current.unit}
-          format={current.format}
-          label={current.chartLabel}
-          previousLabel={previousLabel}
-        />
-      </div>
-    </Card>
+      </Card>
+    </>
   );
 }

@@ -12,7 +12,7 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
   // The admin area belongs to the app's own address, not to a customer's domain.
   const app = appOrigin();
   if (app && (await hostCustomer())) redirect(`${app}/admin`);
-  const me = { name: user.name, email: user.email };
+  const me = { isSuperAdmin: user.isSuperAdmin, name: user.name, email: user.email };
   return (
     <div className="flex min-h-dvh bg-background">
       <AdminSidebar me={me} />

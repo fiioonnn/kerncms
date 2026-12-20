@@ -1,5 +1,6 @@
 "use client";
 
+import { useKern } from "@/components/kern/kern-provider";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { refreshStatus } from "@/components/history/use-status";
@@ -8,27 +9,27 @@ import { ConfirmDialog, Dialog, DialogClose, DialogContent } from "@/components/
 import { Loader2, LogOut, RotateCcw, Unplug } from "lucide-react";
 import { Field, Input, Label } from "@/components/ui/field";
 import { toast } from "@/components/ui/toast";
-import type { RoleName } from "@/lib/kern-types";
 import { SettingsRow, SettingsSection } from "./settings-ui";
 import { disconnectSite, discardAllChanges, leaveSite } from "@/server/actions/site";
 
-function Row({ icon, title, description, children }: { icon: typeof LogOut; title: string; description: string; children: React.ReactNode }) {
+function Row({ id, icon, title, description, children }: { id: string; icon: typeof LogOut; title: string; description: string; children: React.ReactNode }) {
   return (
-    <SettingsRow icon={icon} label={title} description={description} compact>
+    <SettingsRow id={id} icon={icon} label={title} description={description} compact>
       {children}
     </SettingsRow>
   );
 }
 
-export function DangerZone({ siteName, role, platformAdmin }: { siteName: string; role: RoleName; platformAdmin: boolean }) {
+export function DangerZone({ siteName, canDiscard, platformAdmin, canLeave }: { siteName: string; canDiscard: boolean; platformAdmin: boolean; canLeave: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const isAdmin = role === "admin" || role === "owner";
+  const { site } = useKern();
+  const onlyLeave = !canDiscard && !platformAdmin;
 
   return (
-    <SettingsSection tone="danger" title="Gefahrenzone" description="Diese Aktionen lassen sich nicht rückgängig machen.">
-        {isAdmin && (
-          <Row icon={RotateCcw} title="Alle Änderungen verwerfen" description="Setzt den Entwurf auf den veröffentlichten Stand zurück. Gespeicherte, aber unveröffentlichte Änderungen gehen verloren.">
+    <SettingsSection tone={onlyLeave ? undefined : "danger"} title={onlyLeave ? "Meine Mitgliedschaft" : "Gefahrenzone"}>
+        {canDiscard && (
+          <Row id="discard" icon={RotateCcw} title="Alle Änderungen verwerfen" description="Setzt den Entwurf auf den veröffentlichten Stand zurück. Gespeicherte, aber unveröffentlichte Änderungen gehen verloren.">
             <ConfirmDialog
               trigger={pending ? "Wird verworfen…" : "Verwerfen"}
               triggerClassName={buttonStyles({ variant: "secondary" })}
@@ -50,7 +51,8 @@ export function DangerZone({ siteName, role, platformAdmin }: { siteName: string
             />
           </Row>
         )}
-        <Row icon={LogOut} title="Website verlassen" description="Du verlierst den Zugriff. Ein Admin kann dich wieder einladen.">
+        {!platformAdmin && !canLeave && <p className="p-4 text-sm text-muted">Du bist der letzte Inhaber. Weise vor dem Austritt einer weiteren Person die Rolle „Inhaber“ zu.</p>}
+        {canLeave && <Row id="leave" icon={LogOut} title="Website verlassen" description="Du verlierst den Zugriff. Ein Admin kann dich wieder einladen.">
           <ConfirmDialog
             trigger="Verlassen"
             triggerClassName={buttonStyles({ variant: "secondary" })}
@@ -60,15 +62,15 @@ export function DangerZone({ siteName, role, platformAdmin }: { siteName: string
             danger
             onConfirm={() =>
               startTransition(async () => {
-                const result = await leaveSite();
+                const result = await leaveSite(site.id);
                 if (result && !result.ok) toast.error("Verlassen fehlgeschlagen", { description: result.error });
               })
             }
           />
-        </Row>
+        </Row>}
         {/* Only the agency (platform admins) can remove a site; customers can't, even as owners. */}
         {platformAdmin && (
-          <Row icon={Unplug} title="Website trennen" description="Entfernt die Website aus kerncms, mit Team, Statistik und Nachrichten. Das Repository selbst bleibt unverändert.">
+          <Row id="disconnect" icon={Unplug} title="Website trennen" description="Entfernt die Website aus kerncms, mit Team, Statistik und Nachrichten. Das Repository selbst bleibt unverändert.">
             <DisconnectDialog siteName={siteName} />
           </Row>
         )}

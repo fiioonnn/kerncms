@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { formatDuration } from "@/lib/admin-format";
 
 /** One bucket: `date` is "2026-12-03" (a day) or "2026-12-03T14" (an hour). `previous`: same bucket one period earlier. */
@@ -52,6 +52,7 @@ export function VisitorsChart({
   data,
   label,
   height = 260,
+  bars = false,
   unit = "Besucher",
   format = "count",
   previousLabel,
@@ -59,28 +60,30 @@ export function VisitorsChart({
   data: DailyPoint[];
   label: string;
   height?: number;
+  bars?: boolean;
   /** Shown after the value in the tooltip (counts only). */
   unit?: string;
   /** "duration": values are seconds, shown as "34 Sek." / "1:30". */
   format?: "count" | "duration";
-  /** Name of the comparison period in the tooltip, e.g. "Vortag". Without it no comparison line is drawn. */
+  /** Name of the comparison period in the tooltip, e.g. "Vortag". The plot only shows the selected period. */
   previousLabel?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const gradient = useId();
   const H = height;
   const duration = format === "duration";
 
   const compare = Boolean(previousLabel) && data.some((p) => p.previous !== undefined);
-  const peak = Math.max(...data.map((p) => Math.max(p.value, compare ? (p.previous ?? 0) : 0)));
+  const peak = Math.max(0, ...data.map((p) => p.value));
   const max = duration ? niceDurationMax(peak) : niceMax(peak);
   const ticks = [0, max / 4, max / 2, (max * 3) / 4, max];
   const span = Math.max(1, data.length - 1);
-  const x = (i: number) => (i / span) * W;
+  const slot = W / Math.max(1, data.length);
+  const x = (i: number) => bars || data.length === 1 ? (i + 0.5) * slot : (i / span) * W;
   const y = (v: number) => H - (v / max) * H;
 
   const line = data.map((p, i) => `${i === 0 ? "M" : "L"}${x(i)} ${y(p.value)}`).join(" ");
   const area = `${line} L${x(data.length - 1)} ${H} L0 ${H} Z`;
-  const previousLine = compare ? data.map((p, i) => `${i === 0 ? "M" : "L"}${x(i)} ${y(p.previous ?? 0)}`).join(" ") : null;
   const show = (v: number) => (duration ? formatDuration(v) : `${v.toLocaleString("de-DE")} ${unit}`);
   const active = hover === null ? null : data.at(hover);
   const last = data.at(-1)!;
@@ -88,45 +91,39 @@ export function VisitorsChart({
   function onMove(e: React.PointerEvent<HTMLDivElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientX - rect.left) / rect.width;
-    setHover(Math.max(0, Math.min(data.length - 1, Math.round(ratio * span))));
+    setHover(Math.max(0, Math.min(data.length - 1, bars ? Math.floor(ratio * data.length) : Math.round(ratio * span))));
   }
 
+  if (!data.length) return null;
+  const labels = ticks.map((t) => duration ? axisDuration(t) : t.toLocaleString("de-DE", { notation: "compact", maximumFractionDigits: 1 }));
   return (
-    <figure className="flex flex-col gap-3" aria-label={label}>
-      <div className="flex gap-4">
-        {/* Y axis */}
-        <div className="relative w-12 shrink-0 text-right text-sm text-muted" style={{ height: H }}>
-          {ticks.map((t) => (
-            <span key={t} className="absolute right-0 -translate-y-1/2" style={{ top: `${(1 - t / max) * 100}%` }}>
-              {duration ? axisDuration(t) : t.toLocaleString("de-DE")}
-            </span>
-          ))}
-        </div>
-
+    <figure className="@container grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-3 pt-1 text-xs tabular-nums" aria-label={label}>
+      <div className="-my-2 flex flex-col-reverse items-end justify-between text-[11px] leading-4 whitespace-nowrap text-muted">
+        {labels.map((value, i) => <span key={ticks[i]}>{value}</span>)}
+      </div>
+      <div className="relative">
         {/* Plot */}
         <div
-          className="relative flex-1 touch-none"
+          className="relative touch-pan-y"
           style={{ height: H }}
           onPointerMove={onMove}
           onPointerLeave={() => setHover(null)}
         >
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
             {ticks.map((t) => (
-              <line key={t} x1={0} x2={W} y1={y(t)} y2={y(t)} stroke="var(--color-border)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+              <line key={t} x1={0} x2={W} y1={y(t)} y2={y(t)} stroke="var(--color-border)" strokeDasharray={t ? "4 4" : undefined} strokeWidth={1} vectorEffect="non-scaling-stroke" />
             ))}
-            {previousLine && (
-              <path
-                d={previousLine}
-                fill="none"
-                stroke="var(--color-muted)"
-                strokeOpacity={0.6}
-                strokeWidth={1.5}
-                strokeDasharray="4 4"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            <path d={area} fill="var(--color-accent)" fillOpacity={0.1} />
+            {bars ? data.map((point, i) => (
+              <rect key={point.date} x={x(i) - slot * 0.3} y={y(point.value)} width={slot * 0.6}
+                height={H - y(point.value)} rx={4} fill="var(--color-accent)" />
+            )) : <>
+            <defs>
+              <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.2} />
+                <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0.01} />
+              </linearGradient>
+            </defs>
+            <path d={area} fill={`url(#${gradient})`} />
             <path
               d={line}
               fill="none"
@@ -136,26 +133,26 @@ export function VisitorsChart({
               strokeLinecap="round"
               vectorEffect="non-scaling-stroke"
             />
+            </>}
             {hover !== null && (
               <line x1={x(hover)} x2={x(hover)} y1={0} y2={H} stroke="var(--color-border-strong)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
             )}
           </svg>
 
-          {/* End label + marker (HTML so it keeps its shape) */}
-          <span
+          {!bars && last && <span
             className="absolute size-3 -translate-1/2 rounded-full border-2 border-surface bg-accent"
             style={{ left: `${(x(data.length - 1) / W) * 100}%`, top: `${(y(last.value) / H) * 100}%` }}
-          />
+          />}
 
           {active && hover !== null && (
             <>
-              <span
+              {!bars && <span
                 className="pointer-events-none absolute size-3 -translate-1/2 rounded-full border-2 border-surface bg-accent"
-                style={{ left: `${(hover / span) * 100}%`, top: `${(y(active.value) / H) * 100}%` }}
-              />
+                style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(active.value) / H) * 100}%` }}
+              />}
               <div
                 className="pointer-events-none absolute top-2 z-10 flex -translate-x-1/2 flex-col rounded-xl border border-border bg-surface px-4 py-2.5 shadow-popover"
-                style={{ left: `clamp(70px, ${(hover / span) * 100}%, calc(100% - 70px))` }}
+                style={{ left: `clamp(70px, ${(x(hover) / W) * 100}%, calc(100% - 70px))` }}
               >
                 <span className="text-sm text-muted">{formatBucket(active.date)}</span>
                 <span className="text-base font-semibold whitespace-nowrap">{show(active.value)}</span>
@@ -171,9 +168,19 @@ export function VisitorsChart({
       </div>
 
       {/* X axis */}
-      <div className="ml-16 flex justify-between text-sm text-muted">
-        {[...new Set([0, 1, 2, 3, 4].map((k) => Math.round((k * (data.length - 1)) / 4)))].map((i) => (
-          <span key={i}>{formatDay(data[i].date)}</span>
+      <div className="relative col-start-2 h-4 text-muted">
+        {[3, 7].map((count) => (
+          <div key={count} className={count === 3 ? "@min-[26rem]:hidden" : "hidden @min-[26rem]:block"}>
+            {Array.from({ length: Math.min(count, data.length) }, (_, k) => {
+              const i = Math.round(k * span / Math.max(1, Math.min(count, data.length) - 1));
+              return (
+                <span key={i} className="absolute -translate-x-1/2 whitespace-nowrap"
+                  style={{ left: `clamp(1.25rem, ${(x(i) / W) * 100}%, calc(100% - 1.25rem))` }}>
+                  {formatDay(data[i].date)}
+                </span>
+              );
+            })}
+          </div>
         ))}
       </div>
     </figure>

@@ -1,7 +1,9 @@
 "use client";
 
+import { SettingsActions } from "./settings-actions";
+
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Braces, ChevronDown, Inbox, Loader2, Mail, Reply, Send } from "lucide-react";
+import { Braces, Inbox, Loader2, Mail, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/display";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -14,6 +16,8 @@ import { builtinVariables, cleanLabel, fillTemplate, notificationSubject, sample
 import type { FormDef } from "@/lib/kern-types";
 import { cn } from "@/lib/utils";
 import { saveFormSettings, sendTestFormMail, type FormSettingsInput } from "@/server/actions/forms";
+
+import { SettingsRow, SettingsSection } from "./settings-ui";
 
 type Variable = { name: string; label: string };
 
@@ -31,6 +35,27 @@ export function FormsSettings({
   siteName: string;
   canEdit: boolean;
 }) {
+  const [saved, setSaved] = useState(() => Object.fromEntries(forms.map(({ key }) =>
+    [key, settings[key] ?? { notify: false, recipients: [], subject: "", replySubject: "", replyBody: "" }]
+  )) as Record<string, FormSettingsInput>);
+  const [drafts, setDrafts] = useState(saved);
+  const [pending, startTransition] = useTransition();
+  const changed = forms.filter(({ key }) => JSON.stringify(drafts[key]) !== JSON.stringify(saved[key]));
+
+  function save() {
+    startTransition(async () => {
+      for (const { key, label } of changed) {
+        const result = await saveFormSettings(key, drafts[key]);
+        if (!result.ok) {
+          toast.error(label + " nicht gespeichert", { description: result.error });
+          return;
+        }
+        setSaved(previous => ({ ...previous, [key]: drafts[key] }));
+      }
+      toast.success("Formulare gespeichert");
+    });
+  }
+
   // Jump to the form the user came from (/settings?tab=forms#form-kontakt).
   useEffect(() => {
     const id = window.location.hash.slice(1);
@@ -51,11 +76,20 @@ export function FormsSettings({
 
   return (
     <div className="flex flex-col gap-6">
+      {canEdit && <SettingsActions>
+        <Button onClick={save} disabled={pending || !changed.length}>
+          {pending && <Loader2 className="animate-spin" />} Speichern
+        </Button>
+      </SettingsActions>}
       {forms.map((form) => (
         <FormCard
           key={form.key}
+          firstReply={form === forms.find((entry) => entry.fields.some((f) => f.type === "email"))}
           form={form}
-          initial={settings[form.key] ?? { notify: false, recipients: [], subject: "", replySubject: "", replyBody: "" }}
+          values={drafts[form.key]}
+          saved={saved[form.key]}
+          pending={pending}
+          setValues={value => setDrafts(previous => ({ ...previous, [form.key]: value }))}
           sender={sender.replace(/"/g, "")}
           siteName={siteName}
           canEdit={canEdit}
@@ -66,26 +100,27 @@ export function FormsSettings({
 }
 
 function FormCard({
+  firstReply,
   form,
-  initial,
+  values, saved, pending, setValues,
   sender,
   siteName,
   canEdit,
 }: {
+  firstReply: boolean;
   form: FormDef;
-  initial: FormSettingsInput;
+  values: FormSettingsInput;
+  saved: FormSettingsInput;
+  pending: boolean;
+  setValues: (value: FormSettingsInput) => void;
   sender: string;
   siteName: string;
   canEdit: boolean;
 }) {
-  const [values, setValues] = useState(initial);
-  const [saved, setSaved] = useState(initial);
   const [tagKey, setTagKey] = useState(0);
-  const [replyOpen, setReplyOpen] = useState(Boolean(initial.replySubject || initial.replyBody));
-  const [pending, startTransition] = useTransition();
   const [testing, startTest] = useTransition();
   const dirty = JSON.stringify(values) !== JSON.stringify(saved);
-  const set = (patch: Partial<FormSettingsInput>) => setValues((v) => ({ ...v, ...patch }));
+  const set = (patch: Partial<FormSettingsInput>) => setValues({ ...values, ...patch });
 
   const fieldVariables: Variable[] = form.fields.filter((f) => f.type !== "boolean").map((f) => ({ name: f.name, label: cleanLabel(f.label) }));
   const sample = { form, data: sampleFormData(form), siteName };
@@ -93,18 +128,6 @@ function FormCard({
   const notifySubject = notificationSubject(values.subject, sample);
   const replySubject = fillTemplate(values.replySubject, sample, { singleLine: true }) || `Re: ${notifySubject}`;
   const replyBody = fillTemplate(values.replyBody, sample);
-
-  function save() {
-    startTransition(async () => {
-      const result = await saveFormSettings(form.key, values);
-      if (!result.ok) {
-        toast.error("Nicht gespeichert", { description: result.error });
-        return;
-      }
-      setSaved(values);
-      toast.success(`${form.label} gespeichert`);
-    });
-  }
 
   function sendTest() {
     startTest(async () => {
@@ -123,121 +146,83 @@ function FormCard({
   }
 
   return (
-    <section id={`form-${form.key}`} className="scroll-mt-28 overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
-      <fieldset disabled={!canEdit || pending} className="contents">
-        {/* Header: name and the main switch */}
-        <header className="flex items-center gap-4 px-6 py-5">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-            <Mail className="size-5" strokeWidth={1.75} />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h2 className="truncate text-lg font-semibold tracking-tight">{form.label}</h2>
-            <p className="text-sm text-muted">{values.notify ? "Neue Nachrichten kommen per E-Mail" : "Nachrichten nur im CMS"}</p>
-          </div>
-          <Switch
-            label="Per E-Mail benachrichtigen"
-            checked={values.notify}
-            onCheckedChange={(notify) => set({ notify })}
-            disabled={!canEdit}
-            className="[&>span:first-child]:sr-only"
-          />
-        </header>
-
-        {/* Notification */}
-        {values.notify && (
-          <div className="flex flex-col gap-6 border-t border-border px-6 py-5">
-            <TagInput
-              key={tagKey}
-              label="Empfänger"
-              description="Jede neue Nachricht geht an diese Adressen. Adresse eintippen und Enter drücken."
-              defaultValue={values.recipients}
-              onValueChange={(recipients) => set({ recipients })}
-            />
-            <TemplateInput
-              label="Betreff der Benachrichtigung"
-              value={values.subject}
-              onChange={(subject) => set({ subject })}
-              variables={fieldVariables}
-              example={notifySubject}
-              placeholder={notifySubject}
-              hint="Über „Platzhalter“ kommen Angaben aus dem Formular in den Betreff, z. B. der Name."
-            />
-            <div className="flex flex-col gap-1 rounded-xl bg-subtle px-4 py-3 text-sm">
-              <span className="text-muted">
-                Absender: <span className="text-foreground">{sender}</span>
-              </span>
-              <span className="text-muted">
-                {hasEmailField
-                  ? "Nicht auf die Benachrichtigung antworten, sie kommt von kerncms. Jede Mail hat einen Knopf „Antworten an …“, der eine neue Mail an den Besucher öffnet."
-                  : "Die Mail kommt von kerncms. Das Formular hat kein E-Mail-Feld, deshalb gibt es keinen Knopf zum Antworten."}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" size="sm" onClick={sendTest} disabled={testing || values.recipients.length === 0}>
-                {testing ? <Loader2 className="animate-spin" /> : <Send />}
-                Testmail senden
-              </Button>
-              <span className="text-sm text-muted">Mit Beispielwerten und den Einstellungen von oben, auch ungespeichert.</span>
-            </div>
-          </div>
-        )}
-
-        {/* Reply template, collapsed until needed */}
-        <div className="border-t border-border">
-          <button
-            type="button"
-            onClick={() => setReplyOpen((o) => !o)}
-            aria-expanded={replyOpen}
-            className="flex w-full items-center gap-3 px-6 py-4 text-left transition-colors outline-none hover:bg-subtle/50 focus-visible:bg-subtle/50"
-          >
-            <Reply className="size-4 shrink-0 text-muted" strokeWidth={2} />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[15px] font-medium">Antwort-Vorlage</span>
-              <span className="truncate text-sm text-muted">
-                {!hasEmailField
-                  ? "Ohne E-Mail-Feld im Formular gibt es keinen Antworten-Button."
-                  : values.replySubject || values.replyBody
-                    ? `„${replySubject}“`
-                    : "Optional: Text, der beim Klick auf „Antworten an …“ schon in der neuen Mail steht"}
-              </span>
-            </span>
-            <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform", replyOpen && "rotate-180")} />
-          </button>
-
-          {replyOpen && (
-            <div className="grid gap-6 px-6 pb-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
-              <div className="flex min-w-0 flex-col gap-5">
-                <TemplateInput
-                  label="Betreff"
-                  value={values.replySubject}
-                  onChange={(replySubject) => set({ replySubject })}
-                  variables={[...fieldVariables, ...builtinVariables]}
-                  placeholder={`Re: ${notifySubject}`}
-                />
-                <TemplateInput
-                  multiline
-                  label="Text"
-                  value={values.replyBody}
-                  onChange={(replyBody) => set({ replyBody })}
-                  variables={[...fieldVariables, ...builtinVariables]}
-                  placeholder={"Guten Tag,\n\nvielen Dank für Ihre Anfrage …"}
-                />
+    <section id={`form-${form.key}`} className="scroll-mt-28">
+      <fieldset disabled={!canEdit || pending} className="flex min-w-0 flex-col gap-6">
+        <SettingsSection title={form.label}>
+          <SettingsRow compact icon={Mail} label="E-Mail-Benachrichtigungen" description="Sendet neue Formularnachrichten per E-Mail an die angegebenen Empfänger.">
+            <Switch label="Per E-Mail benachrichtigen" checked={values.notify} onCheckedChange={(notify) => set({ notify })}
+              disabled={!canEdit || pending} className="[&>span:first-child]:sr-only" />
+          </SettingsRow>
+          {/* Notification */}
+          {values.notify && (
+            <div className="flex flex-col gap-6 px-6 py-6">
+              <div id={`recipients-${form.key}`}><TagInput
+                key={tagKey}
+                label="Empfänger"
+                description="Jede neue Nachricht geht an diese Adressen. Adresse eintippen und Enter drücken."
+                defaultValue={values.recipients}
+                onValueChange={(recipients) => set({ recipients })}
+              /></div>
+              <TemplateInput id={`subject-${form.key}`}
+                label="Betreff der Benachrichtigung"
+                value={values.subject}
+                onChange={(subject) => set({ subject })}
+                variables={fieldVariables}
+                example={notifySubject}
+                placeholder={notifySubject}
+                hint="Über „Platzhalter“ kommen Angaben aus dem Formular in den Betreff, z. B. der Name."
+              />
+              <div className="flex flex-col gap-1 rounded-xl bg-subtle px-4 py-3 text-sm">
+                <span className="text-muted [overflow-wrap:anywhere]">
+                  Absender: <span className="text-foreground">{sender}</span>
+                </span>
+                <span className="text-muted">
+                  {hasEmailField
+                    ? "Nicht auf die Benachrichtigung antworten, sie kommt von kerncms. Jede Mail hat einen Knopf „Antworten an …“, der eine neue Mail an den Besucher öffnet."
+                    : "Die Mail kommt von kerncms. Das Formular hat kein E-Mail-Feld, deshalb gibt es keinen Knopf zum Antworten."}
+                </span>
               </div>
-              <MailPreview subject={replySubject} body={replyBody} />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button id={`test-${form.key}`} variant="secondary" size="sm" onClick={sendTest} disabled={testing || values.recipients.length === 0}>
+                  {testing ? <Loader2 className="animate-spin" /> : <Send />}
+                  Testmail senden
+                </Button>
+                <span className="text-sm text-muted">Mit Beispielwerten und den Einstellungen von oben, auch ungespeichert.</span>
+              </div>
             </div>
           )}
-        </div>
+
+        </SettingsSection>
+
+        {hasEmailField && (
+          <SettingsSection id={firstReply ? "reply" : undefined} title="Antwortvorlage" description="Wenn du auf „Antworten“ klickst, öffnet sich die Vorlage in deinem Mailprogramm. Du kannst sie vor dem Senden anpassen.">
+            <div className="flex min-w-0 flex-col gap-6 p-6">
+              <TemplateInput id={`reply-subject-${form.key}`}
+                label="Betreff"
+                value={values.replySubject}
+                onChange={(replySubject) => set({ replySubject })}
+                variables={[...fieldVariables, ...builtinVariables]}
+                placeholder={`Re: ${notifySubject}`}
+              />
+              <TemplateInput id={`reply-body-${form.key}`}
+                multiline
+                label="Nachricht"
+                value={values.replyBody}
+                onChange={(replyBody) => set({ replyBody })}
+                variables={[...fieldVariables, ...builtinVariables]}
+                placeholder={"Guten Tag,\n\nvielen Dank für Ihre Anfrage …"}
+              />
+              <MailPreview subject={replySubject} body={replyBody} />
+            </div>
+          </SettingsSection>
+        )}
 
         {/* Save bar, only when something changed */}
         {canEdit && dirty && (
-          <div className="flex items-center justify-end gap-3 border-t border-border bg-subtle/50 px-6 py-3">
+          <div className="flex flex-wrap items-center justify-end gap-3">
             <span className="mr-auto text-sm text-muted">Ungespeicherte Änderungen</span>
             <Button variant="ghost" size="sm" onClick={reset}>
               Verwerfen
-            </Button>
-            <Button size="sm" onClick={save}>
-              {pending && <Loader2 className="animate-spin" />}
-              Speichern
             </Button>
           </div>
         )}
@@ -248,6 +233,7 @@ function FormCard({
 
 /** Input or textarea with a "Platzhalter" menu that inserts {feld} at the cursor. */
 function TemplateInput({
+  id,
   label,
   value,
   onChange,
@@ -257,6 +243,7 @@ function TemplateInput({
   placeholder,
   multiline,
 }: {
+  id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -283,8 +270,8 @@ function TemplateInput({
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-3">
+    <div id={id} className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-[15px] font-medium">{label}</span>
         <Menu>
           <MenuTrigger className="-my-1 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted transition-colors outline-none hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent data-popup-open:bg-subtle">
@@ -333,13 +320,13 @@ function TemplateInput({
 function MailPreview({ subject, body }: { subject: string; body: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <span className="text-sm font-medium">Vorschau</span>
+      <span className="text-[15px] font-medium">Vorschau mit Beispieldaten</span>
       <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-border bg-subtle/40">
         <div className="flex flex-col gap-0.5 border-b border-border px-4 py-3 text-sm">
           <span className="text-muted">An: erika@example.com</span>
-          <span className="truncate font-medium">{subject}</span>
+          <span className="font-medium [overflow-wrap:anywhere]">{subject}</span>
         </div>
-        <p className={cn("flex-1 px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap", !body && "text-muted italic")}>{body || "Leere Nachricht"}</p>
+        <p className={cn("flex-1 px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", !body && "text-muted italic")}>{body || "Leere Nachricht"}</p>
       </div>
     </div>
   );

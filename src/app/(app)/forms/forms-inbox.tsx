@@ -3,16 +3,18 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Archive, ArchiveRestore, Bell, BellOff, ChevronDown, CircleAlert, CircleCheck, Download, Inbox, Loader2, Mail, MailOpen, RefreshCw, Reply, Settings2, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, BellOff, EllipsisVertical, CircleAlert, CircleCheck, Download, Inbox, Loader2, MailOpen, RefreshCw, Reply, Settings2, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { refreshStatus, useStatus } from "@/components/history/use-status";
-import { useKern } from "@/components/kern/kern-provider";
+import { useCan, useKern } from "@/components/kern/kern-provider";
+import { TopbarTitle } from "@/components/layout/topbar-slot";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button, buttonStyles } from "@/components/ui/button";
-import { ConfirmDialog, Dialog, DialogContent } from "@/components/ui/dialog";
-import { Badge, Card, PageHeader, Table, Td, Th } from "@/components/ui/display";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { Select } from "@/components/ui/select";
+import { Card, Table, Td, Th } from "@/components/ui/display";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
-import { Tab, TabPanel, Tabs, TabsList } from "@/components/ui/tabs";
+import { Tabs } from "@base-ui/react/tabs";
 import { toast } from "@/components/ui/toast";
 import type { FormDef } from "@/lib/kern-types";
 import { formatWhen } from "@/lib/admin-format";
@@ -52,34 +54,50 @@ function summarize(s: Submission, form: FormDef | undefined) {
 export function FormsInbox({
   forms,
   initial,
-  settings,
   canConfigure,
 }: {
   forms: FormDef[];
   initial: Submission[];
-  settings: Record<string, FormSettingsInput>;
   canConfigure: boolean;
 }) {
   const kern = useKern();
   const [items, setItems] = useState(initial);
-  const [formKey, setFormKey] = useState<string | null>(null);
-  const [tab, setTab] = useState<"inbox" | "archive" | "spam">("inbox");
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const selectedKey = useSearchParams().get("form");
+  const selected = forms.find((form) => form.key === selectedKey);
+  const formKey = selected?.key ?? null;
+  const router = useRouter();
+  const folder = useSearchParams().get("tab");
+  const tab = folder === "spam" || folder === "archive" ? folder : "inbox";
+  function filters(key: string | null, current: string) {
+    const query = new URLSearchParams();
+    if (key) query.set("form", key);
+    if (current !== "inbox") query.set("tab", current);
+    return query.size ? "?" + query : "";
+  }
   const [confirmSpamOpen, setConfirmSpamOpen] = useState(false);
   const [, startTransition] = useTransition();
   const [reloading, setReloading] = useState(false);
   const status = useStatus();
 
-  // New submissions show up without a reload: when the status poll reports more unread
-  // messages, every minute as a fallback (spam, other people's changes), and on returning to the tab.
+  // Share one request between the timer, status changes and manual refresh.
+  const loading = useRef<ReturnType<typeof loadSubmissions> | null>(null);
+  const revision = useRef(0);
   const reload = useCallback(async (manual = false) => {
+    if (!manual && (document.hidden || loading.current)) return;
     if (manual) setReloading(true);
-    const result = await loadSubmissions();
-    if (manual) setReloading(false);
-    if (result.ok) setItems(result.data);
-    else if (manual) toast.error("Nicht aktualisiert", { description: result.error });
+    const started = revision.current;
+    try {
+      loading.current ??= loadSubmissions();
+      const result = await loading.current;
+      if (result.ok) {
+        if (started === revision.current) setItems(result.data);
+      } else if (manual) toast.error("Nicht aktualisiert", { description: result.error });
+    } catch {
+      if (manual) toast.error("Nachrichten konnten nicht geladen werden.");
+    } finally {
+      loading.current = null;
+      if (manual) setReloading(false);
+    }
   }, []);
   const formsUnread = status?.formsUnread;
   const lastUnread = useRef(formsUnread);
@@ -89,7 +107,7 @@ export function FormsInbox({
   }, [formsUnread, reload]);
   useEffect(() => {
     const tick = () => document.visibilityState === "visible" && void reload();
-    const timer = setInterval(tick, 60_000);
+    const timer = setInterval(tick, 15_000);
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(timer);
@@ -98,32 +116,16 @@ export function FormsInbox({
   }, [reload]);
 
   const formOf = (key: string) => forms.find((f) => f.key === key);
-  const open = items.find((s) => s.id === openId);
   const inForm = items.filter((s) => !formKey || s.form === formKey);
   const inbox = inForm.filter((s) => !s.archived && !s.spam);
   const archive = inForm.filter((s) => s.archived && !s.spam);
   const spam = inForm.filter((s) => s.spam);
   const unread = (key?: string | null) => items.filter((s) => !s.archived && !s.spam && !s.read && (!key || s.form === key)).length;
 
-  function change(ids: string[], patch: { read?: boolean; archived?: boolean; spam?: boolean }, message?: string) {
-    const before = items;
-    setItems((list) => list.map((s) => (ids.includes(s.id) ? { ...s, ...patch, ...(patch.spam === false ? { spamReason: null } : {}) } : s)));
-    startTransition(async () => {
-      const result = await updateSubmissions(ids, patch);
-      if (!result.ok) {
-        setItems(before);
-        toast.error("Das hat nicht geklappt", { description: result.error });
-        return;
-      }
-      if (message) toast.success(message);
-      void refreshStatus();
-    });
-  }
-
   function remove(ids: string[]) {
+    revision.current++;
     const before = items;
     setItems((list) => list.filter((s) => !ids.includes(s.id)));
-    setDialogOpen(false);
     startTransition(async () => {
       const result = await deleteSubmissions(ids);
       if (!result.ok) {
@@ -137,45 +139,12 @@ export function FormsInbox({
   }
 
   function openSubmission(id: string) {
-    setOpenId(id);
-    setDialogOpen(true);
-    const s = items.find((x) => x.id === id);
-    if (s && !s.read) change([id], { read: true });
+    router.push(`/forms/${id}${filters(formKey, tab)}`);
   }
-
-  // Deep link from a notification: /forms?open=<id> opens that message (loading it first if it is new).
-  const router = useRouter();
-  const deepLink = useSearchParams().get("open");
-  const linked = deepLink ? items.find((x) => x.id === deepLink) : undefined;
-  const [shownLink, setShownLink] = useState<string | null>(null);
-  if (linked && shownLink !== linked.id) {
-    setShownLink(linked.id);
-    setFormKey(null);
-    setTab(linked.spam ? "spam" : linked.archived ? "archive" : "inbox");
-    setOpenId(linked.id);
-    setDialogOpen(true);
-    if (!linked.read) setItems((list) => list.map((x) => (x.id === linked.id ? { ...x, read: true } : x)));
-  }
-  const triedLoad = useRef<string | null>(null);
-  useEffect(() => {
-    if (!deepLink || triedLoad.current === `done:${deepLink}`) return;
-    if (!linked && triedLoad.current !== deepLink) {
-      triedLoad.current = deepLink;
-      void reload();
-      return;
-    }
-    triedLoad.current = `done:${deepLink}`;
-    router.replace("/forms", { scroll: false });
-    if (!linked) toast.info("Diese Nachricht gibt es nicht mehr");
-    else void updateSubmissions([linked.id], { read: true }).then(() => refreshStatus());
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link
-  }, [deepLink, linked]);
-
 
   if (forms.length === 0) {
     return (
       <PageContainer>
-        <PageHeader title="Formulare" description="Nachrichten, die Besucher über die Formulare deiner Website schicken." />
         <Card>
           <EmptyState
             icon={Inbox}
@@ -187,111 +156,64 @@ export function FormsInbox({
     );
   }
 
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(item.form, (counts.get(item.form) ?? 0) + 1);
   const exportForms = formKey ? forms.filter((f) => f.key === formKey) : forms;
-  const navItems = [{ key: null, label: "Alle Formulare" }, ...forms.map((f) => ({ key: f.key as string | null, label: f.label }))];
 
   return (
     <PageContainer>
-      <PageHeader
-        title="Formulare"
-        description="Nachrichten, die Besucher über die Formulare deiner Website schicken."
-        actions={
-          <>
-          <Button variant="secondary" size="icon" className="flex-none!" onClick={() => void reload(true)} disabled={reloading} aria-label="Aktualisieren">
-            <RefreshCw className={cn(reloading && "animate-spin")} />
-          </Button>
-          {exportForms.length === 1 ? (
-            <a href={`/api/forms/export?form=${encodeURIComponent(exportForms[0].key)}`} className={buttonStyles({ variant: "secondary" })}>
-              <Download />
-              Als CSV exportieren
-            </a>
-          ) : (
+      <Tabs.Root value={tab} onValueChange={(v) => router.replace("/forms" + filters(formKey, String(v)), { scroll: false })}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs.List aria-label="Nachrichtenordner" className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border bg-surface p-1">
+            {([
+              ["inbox", "Posteingang", Inbox, unread(formKey)],
+              ["archive", "Archiv", Archive, archive.length],
+              ["spam", "Spam", ShieldAlert, spam.length],
+            ] as const).map(([key, label, Icon, count]) => (
+              <Tabs.Tab key={key} value={key}
+                className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted hover:bg-subtle focus-visible:outline-accent focus-visible:-outline-offset-2 data-active:bg-accent-soft data-active:text-accent sm:px-4">
+                <Icon className="hidden size-4 sm:block" strokeWidth={1.75} />
+                {label}
+                {count > 0 && <span className="rounded-full bg-subtle px-1.5 text-xs tabular-nums">{count}</span>}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+          <div className="ml-auto flex max-w-full items-center gap-2">
+            <Select
+              aria-label="Formular auswählen"
+              className="min-w-0 w-64 [&>button:hover]:bg-subtle [&>button:hover]:border-border-strong [&>button]:cursor-pointer"
+              items={[
+                { value: "", label: "Alle Formulare", count: items.length },
+                ...forms.map(f => ({ value: f.key, label: f.label, count: counts.get(f.key) ?? 0 })),
+              ]}
+              value={formKey ?? ""}
+              onValueChange={key => router.push("/forms" + filters(key, tab), { scroll: false })}
+            />
             <Menu>
-              <MenuTrigger className={buttonStyles({ variant: "secondary", className: "data-popup-open:bg-subtle" })}>
-                <Download />
-                Als CSV exportieren
-                <ChevronDown className="size-4" />
-              </MenuTrigger>
-              <MenuContent>
-                {exportForms.map((f) => (
-                  <MenuItem key={f.key} render={<a href={`/api/forms/export?form=${encodeURIComponent(f.key)}`} />}>
-                    {f.label}
+              <Tooltip label="Mehr">
+                <MenuTrigger aria-label="Mehr" className={buttonStyles({ variant: "secondary", size: "icon", className: "shrink-0" })}>
+                  <EllipsisVertical />
+                </MenuTrigger>
+              </Tooltip>
+              <MenuContent className="max-h-[70vh] overflow-y-auto">
+                {kern.permissions.includes("forms.export") && exportForms.map(f => (
+                  <MenuItem key={f.key} icon={Download} render={<a href={`/api/forms/export?form=${encodeURIComponent(f.key)}`} />}>
+                    {exportForms.length === 1 ? "CSV-Export" : `CSV-Export · ${f.label}`}
                   </MenuItem>
                 ))}
+                <MenuItem icon={RefreshCw} disabled={reloading} onClick={() => void reload(true)}>
+                  Aktualisieren
+                </MenuItem>
+                {canConfigure && (
+                  <MenuItem icon={Settings2} render={<Link href={`/settings?tab=forms${formKey ? `#form-${formKey}` : ""}`} />}>
+                    E-Mail-Einstellungen
+                  </MenuItem>
+                )}
               </MenuContent>
             </Menu>
-          )}
-          </>
-        }
-      />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <Card className="h-fit p-2">
-          <nav aria-label="Formulare" className="flex flex-col gap-1">
-            {navItems.map((form) => {
-              const count = unread(form.key);
-              const active = formKey === form.key;
-              return (
-                <button
-                  key={form.key ?? "all"}
-                  type="button"
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => setFormKey(form.key)}
-                  className={cn(
-                    "flex h-12 items-center gap-3 rounded-xl px-3 text-left transition-colors outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent/40",
-                    active && "bg-subtle",
-                  )}
-                >
-                  {form.key ? (
-                    <Mail className={cn("size-5 shrink-0", active ? "text-accent" : "text-muted")} strokeWidth={1.75} />
-                  ) : (
-                    <Inbox className={cn("size-5 shrink-0", active ? "text-accent" : "text-muted")} strokeWidth={1.75} />
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{form.label}</span>
-                  {form.key && settings[form.key]?.notify && (
-                    <Tooltip label="Benachrichtigung per E-Mail ist an">
-                      <Bell className="size-4 shrink-0 text-muted" strokeWidth={1.75} aria-label="Benachrichtigung an" />
-                    </Tooltip>
-                  )}
-                  {count > 0 && (
-                    <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-2 text-xs font-semibold text-accent-foreground">
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-          {canConfigure && (
-            <div className="mt-1 border-t border-border p-2 pt-3">
-              <Link
-                href={`/settings?tab=forms${formKey ? `#form-${formKey}` : ""}`}
-                className={buttonStyles({ variant: "ghost", size: "sm", className: "w-full justify-start" })}
-              >
-                <Settings2 />
-                E-Mail-Einstellungen
-              </Link>
-            </div>
-          )}
-        </Card>
-
-        <Tabs value={tab} onValueChange={(v) => setTab(v as "inbox" | "archive" | "spam")}>
-          <TabsList>
-            <Tab value="inbox">
-              Posteingang
-              {unread(formKey) > 0 && (
-                <Badge tone="accent" className="h-6 px-2 text-xs">
-                  {unread(formKey)}
-                </Badge>
-              )}
-            </Tab>
-            <Tab value="archive">Archiv</Tab>
-            <Tab value="spam">
-              Spam
-              {spam.length > 0 && <span className="text-sm text-muted">{spam.length}</span>}
-            </Tab>
-          </TabsList>
-          <TabPanel value="inbox" className="pt-5">
+          </div>
+        </div>
+          <Tabs.Panel value="inbox" className="pt-5">
             <Card>
               {inbox.length ? (
                 <SubmissionTable rows={inbox} showForm={!formKey} formOf={formOf} onOpen={openSubmission} />
@@ -305,8 +227,8 @@ export function FormsInbox({
                 <EmptyState icon={Inbox} title="Keine Nachrichten" description="Neue Einsendungen erscheinen hier automatisch." />
               )}
             </Card>
-          </TabPanel>
-          <TabPanel value="archive" className="pt-5">
+          </Tabs.Panel>
+          <Tabs.Panel value="archive" className="pt-5">
             <Card>
               {archive.length ? (
                 <SubmissionTable rows={archive} showForm={!formKey} formOf={formOf} onOpen={openSubmission} />
@@ -314,17 +236,17 @@ export function FormsInbox({
                 <EmptyState icon={Archive} title="Archiv ist leer" description="Erledigte Nachrichten kannst du archivieren, damit der Posteingang übersichtlich bleibt." />
               )}
             </Card>
-          </TabPanel>
-          <TabPanel value="spam" className="pt-5">
+          </Tabs.Panel>
+          <Tabs.Panel value="spam" className="pt-5">
             <Card>
               {spam.length ? (
                 <>
                   <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
                     <p className="min-w-0 flex-1 text-sm text-muted">Hier landen verdächtige Nachrichten, ohne E-Mail-Benachrichtigung.</p>
-                    <Button variant="ghost" size="sm" className="text-danger hover:bg-danger-soft" onClick={() => setConfirmSpamOpen(true)}>
+                    {kern.permissions.includes("forms.delete") && <Button variant="ghost" size="sm" className="text-danger hover:bg-danger-soft" onClick={() => setConfirmSpamOpen(true)}>
                       <Trash2 />
                       Alle löschen
-                    </Button>
+                    </Button>}
                   </div>
                   <SubmissionTable rows={spam} showForm={!formKey} formOf={formOf} onOpen={openSubmission} />
                 </>
@@ -336,50 +258,9 @@ export function FormsInbox({
                 />
               )}
             </Card>
-          </TabPanel>
-        </Tabs>
-      </div>
+          </Tabs.Panel>
+      </Tabs.Root>
 
-      <Dialog open={dialogOpen && Boolean(open)} onOpenChange={setDialogOpen}>
-        {open && (
-          <SubmissionDialog
-            onResent={(patch) => setItems((list) => list.map((s) => (s.id === open.id ? { ...s, ...patch } : s)))}
-            submission={open}
-            form={formOf(open.form)}
-            notifyOn={Boolean(settings[open.form]?.notify && settings[open.form]?.recipients.length)}
-            replyHref={(() => {
-              const form = formOf(open.form);
-              const formSettings = settings[open.form];
-              return form && formSettings
-                ? replyMailto({ form, data: open.data, siteName: kern.site.name, createdAt: open.createdAt }, formSettings)
-                : null;
-            })()}
-            onDelete={() => setConfirmOpen(true)}
-            onSpam={() => {
-              change([open.id], { spam: !open.spam, read: true }, open.spam ? "In den Posteingang verschoben" : "Als Spam markiert");
-              setDialogOpen(false);
-            }}
-            onArchive={() => {
-              change([open.id], { archived: !open.archived }, open.archived ? "In den Posteingang verschoben" : "Archiviert");
-              setDialogOpen(false);
-            }}
-            onUnread={() => {
-              change([open.id], { read: false }, "Als ungelesen markiert");
-              setDialogOpen(false);
-            }}
-          />
-        )}
-      </Dialog>
-
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="Nachricht löschen?"
-        description="Die Nachricht wird endgültig gelöscht. Das lässt sich nicht rückgängig machen."
-        confirmLabel="Löschen"
-        danger
-        onConfirm={() => open && remove([open.id])}
-      />
       <ConfirmDialog
         open={confirmSpamOpen}
         onOpenChange={setConfirmSpamOpen}
@@ -467,6 +348,7 @@ function SubmissionTable({
 
 function MailStatus({ submission, notifyOn, onResent }: { submission: Submission; notifyOn: boolean; onResent: (patch: Partial<Submission>) => void }) {
   const [pending, startTransition] = useTransition();
+  const canResend = useCan("forms.resend");
   const resend = () =>
     startTransition(async () => {
       const result = await resendSubmissionMail(submission.id);
@@ -492,10 +374,10 @@ function MailStatus({ submission, notifyOn, onResent }: { submission: Submission
       <div className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">
         <CircleAlert className="size-4 shrink-0" strokeWidth={2} />
         <span className="min-w-0 flex-1">Benachrichtigung fehlgeschlagen{submission.mailError ? `: ${submission.mailError}` : ""}</span>
-        <Button variant="secondary" size="sm" onClick={resend} disabled={pending}>
+        {canResend && <Button variant="secondary" size="sm" onClick={resend} disabled={pending}>
           {pending && <Loader2 className="animate-spin" />}
           Erneut senden
-        </Button>
+        </Button>}
       </div>
     );
   }
@@ -505,10 +387,10 @@ function MailStatus({ submission, notifyOn, onResent }: { submission: Submission
       <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
         <BellOff className="size-4 shrink-0" strokeWidth={1.75} />
         <span className="min-w-0 flex-1">Keine Benachrichtigung verschickt</span>
-        <Button variant="secondary" size="sm" onClick={resend} disabled={pending}>
+        {canResend && <Button variant="secondary" size="sm" onClick={resend} disabled={pending}>
           {pending && <Loader2 className="animate-spin" />}
           Jetzt senden
-        </Button>
+        </Button>}
       </div>
     );
   }
@@ -520,28 +402,42 @@ function MailStatus({ submission, notifyOn, onResent }: { submission: Submission
   );
 }
 
-function SubmissionDialog({
-  submission,
-  form,
-  onDelete,
-  onArchive,
-  onUnread,
-  onSpam,
-  onResent,
-  replyHref,
-  notifyOn,
-}: {
-  submission: Submission;
-  form: FormDef | undefined;
-  replyHref: string | null;
-  onDelete: () => void;
-  onArchive: () => void;
-  onUnread: () => void;
-  onSpam: () => void;
-  notifyOn: boolean;
-  onResent: (patch: Partial<Submission>) => void;
+export function MessageDetail({ initial, form, settings, back }: {
+  initial: Submission;
+  form?: FormDef;
+  settings?: Pick<FormSettingsInput, "notify" | "subject" | "replyBody" | "replySubject">;
+  back: string;
 }) {
+  const [submission, setSubmission] = useState(initial);
+  const [confirm, setConfirm] = useState(false);
+  const [pending, start] = useTransition();
+  const router = useRouter();
+  const kern = useKern();
+  const canDelete = useCan("forms.delete");
+  const canUpdate = useCan("forms.update");
+  const marked = useRef(false);
+  useEffect(() => {
+    if (!canUpdate || initial.read || marked.current) return;
+    marked.current = true;
+    void updateSubmissions([initial.id], { read: true }).then(result => {
+      if (!result.ok) toast.error(result.error);
+      else void refreshStatus();
+    });
+  }, [canUpdate, initial.id, initial.read]);
+
+  function apply(patch: { read?: boolean; archived?: boolean; spam?: boolean } | null) {
+    start(async () => {
+      const result = patch ? await updateSubmissions([submission.id], patch) : await deleteSubmissions([submission.id]);
+      if (!result.ok) return void toast.error(result.error);
+      void refreshStatus();
+      router.replace(back);
+    });
+  }
+
   const { subject, email } = summarize(submission, form);
+  const replyHref = form && settings
+    ? replyMailto({ form, data: submission.data, siteName: kern.site.name, createdAt: submission.createdAt }, settings)
+    : null;
   const href = replyHref ?? (email ? `mailto:${email}?subject=${encodeURIComponent(`Re: ${subject}`)}` : null);
   const known = new Set(form?.fields.map((f) => f.name));
   const rows = [
@@ -554,64 +450,69 @@ function SubmissionDialog({
       .map(([key, value]) => ({ key, label: key, value })),
   ];
   return (
-    <DialogContent
-      title={subject}
-      description={`${form?.label ?? submission.form} · ${formatWhen(submission.createdAt)}${submission.page ? ` · von ${submission.page}` : ""}`}
-      size="lg"
-      footer={
-        <>
-          <div className="mr-auto flex items-center gap-1">
-            <Tooltip label="Löschen" side="top">
-              <Button variant="ghost" size="icon" className="text-danger hover:bg-danger-soft" onClick={onDelete} aria-label="Löschen">
-                <Trash2 />
-              </Button>
-            </Tooltip>
-            <Tooltip label={submission.archived ? "Zurück in den Posteingang" : "Archivieren"} side="top">
-              <Button variant="ghost" size="icon" onClick={onArchive} aria-label={submission.archived ? "Zurück in den Posteingang" : "Archivieren"}>
-                {submission.archived ? <ArchiveRestore /> : <Archive />}
-              </Button>
-            </Tooltip>
-            <Tooltip label={submission.spam ? "Kein Spam" : "Als Spam markieren"} side="top">
-              <Button variant="ghost" size="icon" onClick={onSpam} aria-label={submission.spam ? "Kein Spam" : "Als Spam markieren"}>
-                {submission.spam ? <ShieldCheck /> : <ShieldAlert />}
-              </Button>
-            </Tooltip>
-            <Tooltip label="Als ungelesen markieren" side="top">
-              <Button variant="ghost" size="icon" onClick={onUnread} aria-label="Als ungelesen markieren">
-                <MailOpen />
-              </Button>
-            </Tooltip>
+    <PageContainer>
+      <TopbarTitle>
+        <nav aria-label="Formularpfad" className="flex min-w-0 items-center gap-1.5 text-sm text-muted @sm/trail:gap-2.5 @sm/trail:text-base">
+          <Link href={back} className="flex items-center gap-2 hover:text-foreground" aria-label="Formulare">
+            <Inbox className="size-[18px] shrink-0" strokeWidth={1.75} />
+            <span className="hidden @min-[23rem]/trail:block">Formulare</span>
+          </Link>
+          <ChevronRight className="size-3.5 shrink-0" />
+          <span aria-current="page" className="truncate font-semibold tracking-tight text-foreground">Nachricht</span>
+        </nav>
+      </TopbarTitle>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <Card className="min-w-0 space-y-5 p-5 wrap-anywhere">
+          <h1 className="text-2xl font-semibold tracking-tight">{subject}</h1>
+          {submission.spam && <p className="text-sm text-warning">Als Spam erkannt {submission.spamReason}</p>}
+          <dl className="space-y-4">
+            {rows.filter(field => field.value && field.value !== email && !(field.value === subject && /betreff|subject|thema/i.test(field.key))).map(field => (
+              <div key={field.key}>
+                <dt className="text-sm text-muted">{field.label}</dt>
+                <dd className="mt-1 whitespace-pre-line">{field.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+        <Card className="min-w-0 space-y-5 p-5 wrap-anywhere">
+          <div className="flex gap-2">
+            {href ? <a href={href} className={buttonStyles({ className: "flex-1" })}><Reply />Antworten</a>
+              : <Button disabled className="flex-1"><Reply />Antworten</Button>}
+            {(canDelete || canUpdate) && (
+              <Menu>
+                <Tooltip label="Mehr">
+                  <MenuTrigger disabled={pending} aria-label="Mehr" className={buttonStyles({ variant: "secondary", size: "icon" })}>
+                    <EllipsisVertical />
+                  </MenuTrigger>
+                </Tooltip>
+                <MenuContent>
+                  {canUpdate && <>
+                    {!submission.spam && <MenuItem icon={submission.archived ? ArchiveRestore : Archive} onClick={() => apply({ archived: !submission.archived })}>
+                      {submission.archived ? "Zurück in den Posteingang" : "Archivieren"}
+                    </MenuItem>}
+                    <MenuItem icon={submission.spam ? ShieldCheck : ShieldAlert} onClick={() => apply({ spam: !submission.spam, archived: false, read: true })}>
+                      {submission.spam ? "Kein Spam" : "Als Spam markieren"}
+                    </MenuItem>
+                    <MenuItem icon={MailOpen} onClick={() => apply({ read: false })}>Als ungelesen markieren</MenuItem>
+                  </>}
+                  {canDelete && <MenuItem icon={Trash2} danger onClick={() => setConfirm(true)}>Löschen</MenuItem>}
+                </MenuContent>
+              </Menu>
+            )}
           </div>
-          {href && (
-            <a href={href} className={buttonStyles()}>
-              <Reply />
-              Per Mail antworten
-            </a>
-          )}
-        </>
-      }
-    >
-      <div className="mb-4">
-        {submission.spam ? (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning">
-            <ShieldAlert className="size-4 shrink-0" strokeWidth={2} />
-            <span className="min-w-0 flex-1">Als Spam erkannt{submission.spamReason ? `: ${submission.spamReason}` : ""}</span>
-            <Button variant="secondary" size="sm" onClick={onSpam}>
-              Kein Spam
-            </Button>
-          </div>
-        ) : (
-          <MailStatus submission={submission} notifyOn={notifyOn} onResent={onResent} />
-        )}
+          <dl className="space-y-4">
+            <div><dt className="text-sm text-muted">Formular</dt><dd>{form?.label ?? submission.form}</dd></div>
+            <div><dt className="text-sm text-muted">E-Mail</dt><dd>{email || "Keine E-Mail-Adresse"}</dd></div>
+            <div><dt className="text-sm text-muted">Eingegangen</dt><dd suppressHydrationWarning>{new Date(submission.createdAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}</dd></div>
+            {submission.page && <div><dt className="text-sm text-muted">Seite</dt><dd>{submission.page}</dd></div>}
+          </dl>
+          {!submission.spam && <MailStatus submission={submission} notifyOn={Boolean(settings?.notify)}
+            onResent={patch => setSubmission(current => ({ ...current, ...patch }))} />}
+        </Card>
       </div>
-      <dl className="flex flex-col divide-y divide-border rounded-xl border border-border">
-        {rows.map((field) => (
-          <div key={field.key} className="grid grid-cols-1 gap-1 px-4 py-3 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4">
-            <dt className="text-sm font-medium text-muted">{field.label}</dt>
-            <dd className={cn("text-[15px] leading-relaxed whitespace-pre-line", !field.value && "text-muted")}>{field.value || "–"}</dd>
-          </div>
-        ))}
-      </dl>
-    </DialogContent>
+      <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Nachricht löschen?"
+        description="Die Nachricht wird endgültig gelöscht. Das lässt sich nicht rückgängig machen."
+        confirmLabel="Löschen" danger onConfirm={() => apply(null)} />
+    </PageContainer>
   );
 }

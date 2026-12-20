@@ -52,6 +52,7 @@ function InviteBody({
   onPendingChange,
 }: Props & { onPendingChange: (pending: boolean) => void }) {
   const [siteId, setSiteId] = useState<string | null>(defaultSiteId ?? (sites.length === 1 ? sites[0].id : null));
+  const [name, setName] = useState("");
   const [email, setEmail] = useState(defaultEmail);
   const [role, setRole] = useState<RoleName>(defaultRole);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +64,7 @@ function InviteBody({
     setError(null);
     onPendingChange(true);
     startTransition(async () => {
-      const res = await inviteToSite({ siteId, email, role });
+      const res = await inviteToSite({ siteId, name, email, role });
       onPendingChange(false);
       if (!res.ok) {
         setError(res.error);
@@ -119,7 +120,7 @@ function InviteBody({
           <DialogClose className={buttonStyles({ variant: "secondary" })} disabled={pending}>
             Abbrechen
           </DialogClose>
-          <Button onClick={submit} disabled={pending || !email.trim() || !siteId}>
+          <Button onClick={submit} disabled={pending || !name.trim() || !email.trim() || !siteId}>
             {pending && <Loader2 className="animate-spin" />}
             Einladen
           </Button>
@@ -142,6 +143,10 @@ function InviteBody({
             <span className="text-[15px] text-muted">{sites.find((s) => s.id === siteId)?.name}</span>
           </div>
         )}
+        <Field>
+          <Label>Name</Label>
+          <Input required maxLength={120} value={name} onChange={event => setName(event.target.value)} disabled={pending} />
+        </Field>
         <Field invalid={Boolean(error)}>
           <Label>E-Mail</Label>
           <Input type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} disabled={pending} />

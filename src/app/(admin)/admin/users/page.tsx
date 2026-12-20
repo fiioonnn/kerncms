@@ -11,7 +11,7 @@ export default async function AdminUsersPage() {
   return (
     <PageContainer>
       <PageHeader title="Nutzer" description="Alle Konten dieser kerncms-Installation. Neue Personen lädst du über eine Website oder einen Kunden ein." />
-      <UsersTable me={me.id} users={users} sites={sites.map((s) => ({ id: s.id, name: s.name, customer: s.customer }))} />
+      <UsersTable superAdmin={me.isSuperAdmin} me={me.id} users={users} sites={sites.map((s) => ({ id: s.id, name: s.name, customer: s.customer }))} />
     </PageContainer>
   );
 }

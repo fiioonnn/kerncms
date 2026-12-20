@@ -19,8 +19,10 @@ export const maxDuration = 900;
 const running = ((globalThis as { __kernAssistantRuns?: Set<string> }).__kernAssistantRuns ??= new Set());
 
 export async function POST(request: Request) {
-  const ws = await getWorkspace("viewer");
-  const assistant = await assistantFor(ws.user, ws.role);
+  const ws = await getWorkspace();
+  const expected = request.headers.get("x-kern-site");
+  if (expected && expected !== ws.site.id) return Response.json({ error: "Website gewechselt. Bitte lade die Seite neu." }, { status: 409 });
+  const assistant = await assistantFor(ws);
   if (!assistant) return Response.json({ error: "Der KI-Assistent ist für dich nicht freigeschaltet." }, { status: 403 });
 
   const body = await request.json().catch(() => null);
@@ -58,7 +60,7 @@ export async function POST(request: Request) {
     page && typeof page.name === "string"
       ? `Im Editor geöffnet: Seite „${String(page.title ?? page.name)}“ (Datei ${ws.config.pages.path}/${page.name}.json, URL ${String(page.path ?? "")}). „Diese Seite“ meint diese Seite.`
       : "",
-    `Angemeldet: ${ws.user.name} (Rolle ${ws.role}${ws.user.isAdmin ? ", Plattform-Admin" : ""}).`,
+    `Angemeldet: ${ws.user.name} (Rolle ${ws.sites.find(s => s.id === ws.site.id)?.customName ?? ws.role}, Berechtigungen ${ws.permissions.join(", ")}${ws.user.isAdmin ? ", Plattform-Admin" : ""}).`,
     `Heute ist ${new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin" })}.`,
   ]
     .filter(Boolean)
@@ -79,7 +81,7 @@ export async function POST(request: Request) {
     for (const f of files) saved.add(f);
     if (files.some((f) => RESTART_FILES.test(f))) void restartPreviewFor(ws.site.id);
   };
-  const tools = { siteId: ws.site.id, dir: ws.dir, site: ws.site, config: ws.config, role: ws.role, touched, flush };
+  const tools = { siteId: ws.site.id, dir: ws.dir, site: ws.site, config: ws.config, role: ws.role, userId: ws.user.id, permissions: ws.permissions, touched, flush };
   /** Draft state before the run, to report files that CMS actions saved themselves (page settings, globals, …). */
   const startSha = (await git(ws.dir, ["rev-parse", DRAFT_BRANCH]).catch(() => "")).trim();
   const encoder = new TextEncoder();
