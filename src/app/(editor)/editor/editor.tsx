@@ -48,7 +48,7 @@ const COALESCE_MS = 500;
 /** Draft writes are debounced; each write makes Astro reload the preview. */
 const WRITE_DELAY = 600;
 /** Field types the overlay can update in place while typing in the panel. */
-const PATCHABLE = new Set<FieldType>(["text", "textarea", "inline", "richtext", "image"]);
+const PATCHABLE = new Set<FieldType>(["text", "textarea", "inline", "richtext", "image", "video"]);
 /** Fields edited with uncontrolled editors, which must remount to show a value changed elsewhere. */
 const UNCONTROLLED = new Set<FieldType>(["inline", "richtext"]);
 
@@ -194,7 +194,7 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
   const [destination, setDestination] = useState({ name, suffix: "", settings: false });
   const [guard, setGuard] = useState<Guard | null>(null);
   const [guardBusy, setGuardBusy] = useState(false);
-  const [imagePick, setImagePick] = useState<{ blockId: string; field: string } | null>(null);
+  const [imagePick, setImagePick] = useState<{ blockId: string; field: string; kind: "image" | "video" } | null>(null);
   const [seoHint, setSeoHint] = useState<{ field: string } | null>(null);
   const [globalHint, setGlobalHint] = useState({ target: "" });
   function openGlobal(target: string) {
@@ -735,7 +735,7 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
       case "pickImage": {
         if (!block || !field || !canEdit) break;
         setSelectedId(block.id);
-        setImagePick({ blockId: block.id, field });
+        setImagePick({ blockId: block.id, field, kind: type === "video" ? "video" : "image" });
         break;
       }
       case "navigate": {
@@ -934,6 +934,7 @@ function PageEditor({ globals, pages, name, page, requested }: { globals: Global
 
       <MediaPickerDialog
         open={imagePick !== null}
+        kind={imagePick?.kind}
         onOpenChange={(open) => !open && setImagePick(null)}
         current={typeof pickValue === "string" && pickValue ? pickValue : undefined}
         onSelect={(value) => {

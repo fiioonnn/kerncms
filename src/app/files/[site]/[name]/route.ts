@@ -19,16 +19,21 @@ export async function GET(request: Request, ctx: RouteContext<"/files/[site]/[na
   try {
     const etag = row ? `"${row.updatedAt.getTime()}"` : undefined;
     if (etag && request.headers.get("if-none-match") === etag) return new Response(null, { status: 304 });
-    const body = await cmsStore(site).get(name);
-    return new Response(new Uint8Array(body), {
+    const { body, length, contentRange } = await cmsStore(site).open(name, request.headers.get("range") ?? undefined);
+    return new Response(body, {
+      status: contentRange ? 206 : 200,
       headers: {
+        "Accept-Ranges": "bytes",
+        ...(length !== undefined ? { "Content-Length": String(length) } : {}),
+        ...(contentRange ? { "Content-Range": contentRange } : {}),
         "Content-Type": mimeOf(name),
         "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
         "Access-Control-Allow-Origin": "*",
         ...(etag ? { ETag: etag } : {}),
       },
     });
-  } catch {
+  } catch (error) {
+    if ((error as Error).name === "InvalidRange") return new Response(null, { status: 416 });
     return new Response("Nicht gefunden", { status: 404 });
   }
 }

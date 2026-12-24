@@ -19,6 +19,7 @@ const fieldTypes = new Set<FieldType>([
   "select",
   "date",
   "image",
+  "video",
   "link",
   "tags",
   "list",

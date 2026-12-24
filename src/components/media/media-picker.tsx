@@ -2,20 +2,26 @@
 
 import { Tooltip } from "@/components/ui/overlay";
 import { useCallback, useId, useState } from "react";
-import { Check, Folder, Undo2, ImagePlus, Pencil, Search, Upload, X } from "lucide-react";
+import { Check, Film, Folder, Undo2, ImagePlus, Pencil, Search, Upload, X } from "lucide-react";
 import { formatBytes, UploadDialog } from "@/components/actions/common";
 import { useOptionalKern } from "@/components/kern/kern-provider";
 import { mediaItemByName, useMedia, useMediaFolders } from "@/components/kern/use-media";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isImageFile, isVideoFile } from "@/lib/media-types";
 import { cn } from "@/lib/utils";
 import { collectionColors } from "@/lib/collection-appearance";
 import { symbols } from "./folder-symbols";
-import { ImageEditor } from "./image-editor";
+import { MediaEditor } from "./media-editor";
 import { MediaImage } from "./media-image";
 
-const IMAGE = /\.(jpe?g|png|webp|avif|gif|svg)$/i;
+type MediaKind = "image" | "video";
+
+const kinds = {
+  image: { noun: "Bild", plural: "Bilder", icon: ImagePlus, accept: "image/*", test: isImageFile },
+  video: { noun: "Video", plural: "Videos", icon: Film, accept: ".mp4,.webm,.mov", test: isVideoFile },
+};
 
 /* ---------- Picker dialog ---------- */
 
@@ -24,13 +30,16 @@ export function MediaPickerDialog({
   onOpenChange,
   onSelect,
   current,
+  kind = "image",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Receives the value to store, e.g. /media/brot.jpg. */
   onSelect: (value: string) => void;
   current?: string;
+  kind?: MediaKind;
 }) {
+  const { noun, plural, accept, test } = kinds[kind];
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | undefined>(current);
   const { items } = useMedia();
@@ -50,7 +59,7 @@ export function MediaPickerDialog({
     setSelected(undefined);
   }
   const files = (items ?? []).filter(
-    (f) => IMAGE.test(f.name) && (!q ? f.folder === folder : f.name.toLowerCase().includes(q) || f.alt.toLowerCase().includes(q) || f.tags.some((t) => t.toLowerCase().includes(q))),
+    (f) => test(f.name) && (!q ? f.folder === folder : f.name.toLowerCase().includes(q) || f.alt.toLowerCase().includes(q) || f.tags.some((t) => t.toLowerCase().includes(q))),
   );
 
   return (
@@ -63,19 +72,19 @@ export function MediaPickerDialog({
       }}
     >
       <DialogContent
-        title="Bild wählen"
-        description={canUpload ? "Aus der Mediathek wählen oder ein neues Bild hochladen." : "Aus der Mediathek wählen."}
+        title={`${noun} wählen`}
+        description={canUpload ? `Aus der Mediathek wählen oder ein neues ${noun} hochladen.` : "Aus der Mediathek wählen."}
         size="xl"
         footer={
           <>
             {canUpload && <UploadDialog
-              accept="image/*"
+              accept={accept}
               folder={uploadFolder}
               triggerClassName={buttonStyles({ variant: "ghost", className: "mr-auto" })}
               trigger={
                 <>
                   <Upload />
-                  Neues Bild hochladen
+                  Neues {noun} hochladen
                 </>
               }
               onUploaded={(names) => {
@@ -131,7 +140,7 @@ export function MediaPickerDialog({
             ))}
           </div>
         ) : files.length === 0 ? (
-          !visibleFolders.length && <p className="py-16 text-center text-[15px] text-muted">{q ? "Keine Bilder gefunden" : folder ? "Keine Bilder in diesem Ordner" : "Noch keine Bilder hochgeladen"}</p>
+          !visibleFolders.length && <p className="py-16 text-center text-[15px] text-muted">{q ? `Keine ${plural} gefunden` : folder ? `Keine ${plural} in diesem Ordner` : `Noch keine ${plural} hochgeladen`}</p>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {files.map((file) => {
@@ -175,24 +184,36 @@ export function MediaPickerDialog({
   );
 }
 
-/* ---------- Image field (thumbnail + choose / edit / remove) ---------- */
+/* ---------- Image and video field (thumbnail + choose / edit / remove) ---------- */
 
-export function ImageField({
+type MediaFieldProps = {
+  label: string;
+  description?: string;
+  defaultValue?: string;
+  /** Controlled value; the field is controlled whenever `onChange` is passed (undefined = no file). */
+  value?: string;
+  onChange?: (value: string | undefined) => void;
+  aspect?: string;
+};
+
+export function ImageField(props: MediaFieldProps) {
+  return <MediaField kind="image" {...props} />;
+}
+
+export function VideoField(props: MediaFieldProps) {
+  return <MediaField kind="video" {...props} />;
+}
+
+function MediaField({
+  kind,
   label,
   description,
   defaultValue,
   value: controlledValue,
   onChange,
   aspect = "aspect-[16/9]",
-}: {
-  label: string;
-  description?: string;
-  defaultValue?: string;
-  /** Controlled value; the field is controlled whenever `onChange` is passed (undefined = no image). */
-  value?: string;
-  onChange?: (value: string | undefined) => void;
-  aspect?: string;
-}) {
+}: MediaFieldProps & { kind: MediaKind }) {
+  const { noun, icon: Icon } = kinds[kind];
   const [innerValue, setInnerValue] = useState<string | undefined>(defaultValue);
   const controlled = onChange !== undefined;
   const value = controlled ? controlledValue : innerValue;
@@ -221,7 +242,7 @@ export function ImageField({
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            aria-label={`Bild ändern: ${fileName}`}
+            aria-label={`${noun} ändern: ${fileName}`}
             className={cn("block w-full outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset", aspect)}
           >
             <MediaImage value={value} alt={item?.alt} focusX={item?.focusX} focusY={item?.focusY} className="size-full" onMissing={onMissing} />
@@ -238,8 +259,8 @@ export function ImageField({
             <Button variant="ghost" size="sm" onClick={() => setPickerOpen(true)}>
               Ändern
             </Button>
-            <Tooltip label="Bild entfernen">
-              <Button variant="ghost" size="sm" aria-label="Bild entfernen" onClick={() => setValue(undefined)}>
+            <Tooltip label={`${noun} entfernen`}>
+              <Button variant="ghost" size="sm" aria-label={`${noun} entfernen`} onClick={() => setValue(undefined)}>
                 <X />
               </Button>
             </Tooltip>
@@ -254,15 +275,15 @@ export function ImageField({
             aspect,
           )}
         >
-          <ImagePlus className="size-7" strokeWidth={1.75} aria-hidden />
-          <span className="text-[15px] font-medium">Bild wählen</span>
+          <Icon className="size-7" strokeWidth={1.75} aria-hidden />
+          <span className="text-[15px] font-medium">{noun} wählen</span>
         </button>
       )}
       {description && <p className="text-sm text-muted">{description}</p>}
 
-      <MediaPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onSelect={setValue} current={value} />
+      <MediaPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onSelect={setValue} current={value} kind={kind} />
       {item && (
-        <ImageEditor
+        <MediaEditor
           item={item}
           open={editorOpen}
           onOpenChange={setEditorOpen}

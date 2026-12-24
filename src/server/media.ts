@@ -9,9 +9,12 @@ import sharp from "sharp";
 import { db } from "@/db";
 import { media, mediaFolders, type MediaLocation, trash } from "@/db/schema";
 import type { KernConfig, MediaItem } from "@/lib/kern-types";
+import { isVideoFile } from "@/lib/media-types";
 import { S3_BUCKET, s3 } from "@/lib/s3";
 import { type ChangeSet, safeJoin, slugify, statusOf } from "./content";
+import { type Grading, gradingFactors } from "./grading";
 import { cancelCleanup, scheduleCleanup, siteStorageConfig, storeFor } from "./storage";
+import { movToMp4, probeVideo, probeVideoBuffer, renderVideo, type VideoEdit } from "./video";
 
 export const IMAGE_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
@@ -22,8 +25,10 @@ export const IMAGE_TYPES: Record<string, string> = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
 };
-const FILE_TYPES: Record<string, string> = { ...IMAGE_TYPES, ".pdf": "application/pdf", ".mp4": "video/mp4" };
-export const MAX_UPLOAD = 20 * 1024 * 1024;
+const FILE_TYPES: Record<string, string> = { ...IMAGE_TYPES, ".pdf": "application/pdf", ".mp4": "video/mp4", ".webm": "video/webm" };
+const MAX_UPLOAD = 20 * 1024 * 1024;
+/** GitHub rejects larger files. next.config.ts (proxyClientMaxBodySize) must allow a bit more than this. */
+const MAX_VIDEO = 100 * 1024 * 1024;
 
 export function mimeOf(name: string) {
   return FILE_TYPES[path.extname(name).toLowerCase()] ?? "application/octet-stream";
@@ -49,11 +54,11 @@ async function dimensions(file: string, key: string) {
   let width: number | null = null;
   let height: number | null = null;
   try {
-    const meta = await sharp(file).metadata();
+    const meta = isVideoFile(file) ? await probeVideo(file) : await sharp(file).metadata();
     width = meta.width ?? null;
     height = meta.height ?? null;
   } catch {
-    // not an image sharp can read
+    // not an image sharp can read, or a video without ffprobe installed
   }
   const entry = { key, width, height };
   dimensionCache.set(file, entry);
@@ -248,9 +253,9 @@ export async function readMedia(siteId: string, dir: string, config: KernConfig,
   return { location: found.location, body: await store.get(name), row: found.row };
 }
 
-async function imageSize(body: Buffer) {
+async function pictureSize(name: string, body: Buffer) {
   try {
-    const meta = await sharp(body).metadata();
+    const meta = isVideoFile(name) ? await probeVideoBuffer(body, path.extname(name).toLowerCase()) : await sharp(body).metadata();
     return { width: meta.width ?? null, height: meta.height ?? null };
   } catch {
     return { width: null, height: null };
@@ -276,7 +281,7 @@ export async function writeMedia(siteId: string, dir: string, config: KernConfig
   await store.put(name, body, mimeOf(name));
   await cancelCleanup(siteId, location, store.key(name));
   const url = store.url(name);
-  const values = { location, url, size: body.length, ...(await imageSize(body)), updatedAt: new Date() };
+  const values = { location, url, size: body.length, ...(await pictureSize(name, body)), updatedAt: new Date() };
   await db
     .insert(media)
     .values({ siteId, name, ...values })
@@ -297,6 +302,14 @@ async function backupToS3(siteId: string, name: string, body: Buffer) {
   }
 }
 
+/** Converts formats that websites cannot show. Slow for long videos, so call it before taking the site lock. */
+export async function prepareUpload(file: File) {
+  if (path.extname(file.name).toLowerCase() !== ".mov") return file;
+  if (file.size > MAX_VIDEO) throw new Error(`„${file.name}“ ist größer als ${MAX_VIDEO / 1024 / 1024} MB.`);
+  const body = await movToMp4(Buffer.from(await file.arrayBuffer()));
+  return new File([new Uint8Array(body)], file.name.replace(/\.mov$/i, ".mp4"), { type: "video/mp4" });
+}
+
 export async function saveUpload(
   site: { id: string; mediaStorage: MediaLocation },
   userId: string,
@@ -304,8 +317,9 @@ export async function saveUpload(
   config: KernConfig,
   file: File,
 ) {
-  if (file.size > MAX_UPLOAD) throw new Error(`„${file.name}“ ist größer als 20 MB.`);
   const ext = path.extname(file.name).toLowerCase();
+  const limit = isVideoFile(file.name) ? MAX_VIDEO : MAX_UPLOAD;
+  if (file.size > limit) throw new Error(`„${file.name}“ ist größer als ${limit / 1024 / 1024} MB.`);
   if (!FILE_TYPES[ext]) throw new Error(`Dateien vom Typ ${ext || "ohne Endung"} werden nicht unterstützt.`);
   const name = await uniqueMediaName(site.id, dir, config, file.name);
   let body: Buffer = Buffer.from(await file.arrayBuffer());
@@ -334,18 +348,12 @@ export async function updateMediaMeta(siteId: string, name: string, input: Media
     .onConflictDoUpdate({ target: [media.siteId, media.name], set: values });
 }
 
-export type ImageEdit = {
+export type ImageEdit = Grading & {
   /** Crop rectangle in percent of the (rotated) image. */
   crop?: { left: number; top: number; width: number; height: number };
   rotate?: number;
   flipH?: boolean;
   flipV?: boolean;
-  /** -100..100 */
-  brightness?: number;
-  contrast?: number;
-  saturation?: number;
-  warmth?: number;
-  filter?: "none" | "warm" | "cool" | "mono" | "vintage" | "vivid" | "fade";
   /** Max width in px. */
   width?: number;
   quality?: number;
@@ -371,16 +379,10 @@ export async function editImage(siteId: string, userId: string, dir: string, con
     const height = Math.max(1, Math.min(meta.height - top, Math.round((edit.crop.height / 100) * meta.height)));
     image = image.extract({ left, top, width, height });
   }
-  const brightness = 1 + (edit.brightness ?? 0) / 100;
-  let saturation = 1 + (edit.saturation ?? 0) / 100;
-  if (edit.filter === "vivid") saturation *= 1.35;
-  if (edit.filter === "fade") saturation *= 0.75;
-  if (edit.filter === "vintage") saturation *= 0.8;
-  image = image.modulate({ brightness, saturation: Math.max(0, saturation) });
-  const contrast = 1 + (edit.contrast ?? 0) / 100 + (edit.filter === "vivid" ? 0.1 : edit.filter === "fade" ? -0.15 : 0);
+  const { brightness, saturation, contrast, mono, warmth } = gradingFactors(edit);
+  image = image.modulate({ brightness, saturation });
   if (contrast !== 1) image = image.linear(contrast, 128 * (1 - contrast));
-  if (edit.filter === "mono") image = image.grayscale();
-  const warmth = (edit.warmth ?? 0) / 100 + (edit.filter === "warm" || edit.filter === "vintage" ? 0.25 : edit.filter === "cool" ? -0.25 : 0);
+  if (mono) image = image.grayscale();
   if (warmth) image = image.recomb([[1 + warmth * 0.15, 0, 0], [0, 1, 0], [0, 0, 1 - warmth * 0.15]]);
   if (edit.width) image = image.resize({ width: Math.round(edit.width), withoutEnlargement: true });
   const quality = edit.quality ?? 85;
@@ -389,8 +391,32 @@ export async function editImage(siteId: string, userId: string, dir: string, con
   else if (ext === ".avif") image = image.avif({ quality });
   else image = image.jpeg({ quality, mozjpeg: true });
   buffer = await image.toBuffer();
+  return storeEdit(siteId, userId, dir, config, name, source, buffer, edit.saveAs === "copy");
+}
 
-  const targetName = edit.saveAs === "copy" ? await uniqueMediaName(siteId, dir, config, name.replace(/(\.\w+)$/, "-bearbeitet$1")) : name;
+/** The slow part of a video edit. Runs without the site lock, so others can keep saving meanwhile. */
+export async function renderVideoEdit(
+  siteId: string, dir: string, config: KernConfig, name: string, edit: VideoEdit, options: Parameters<typeof renderVideo>[3],
+) {
+  if (!isVideoFile(name)) throw new Error("Dieses Format kann nicht bearbeitet werden.");
+  const { body } = await readMedia(siteId, dir, config, name);
+  const rendered = await renderVideo(body, path.extname(name).toLowerCase(), edit, options);
+  if (rendered.length > MAX_VIDEO) throw new Error("Das bearbeitete Video ist größer als 100 MB. Wähle unter „Ausgabe“ eine kleinere Breite oder Qualität.");
+  return rendered;
+}
+
+/** Saves a rendered video. Call with the site lock held; repo files still need a commit. */
+export async function saveVideoEdit(siteId: string, userId: string, dir: string, config: KernConfig, name: string, rendered: Buffer, copy: boolean) {
+  const source = await locateMedia(siteId, dir, config, name);
+  if (!source) throw new Error(`„${name}“ gibt es nicht mehr.`);
+  return storeEdit(siteId, userId, dir, config, name, source, rendered, copy);
+}
+
+async function storeEdit(
+  siteId: string, userId: string, dir: string, config: KernConfig, name: string,
+  source: { location: MediaLocation; row: typeof media.$inferSelect | null }, buffer: Buffer, copy: boolean,
+) {
+  const targetName = copy ? await uniqueMediaName(siteId, dir, config, name.replace(/(\.\w+)$/, "-bearbeitet$1")) : name;
   await writeMedia(siteId, dir, config, source.location, targetName, buffer);
   if (targetName !== name) {
     const original = source.row;

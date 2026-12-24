@@ -1,6 +1,7 @@
 "use server";
 
 import type { FolderAppearance } from "@/lib/collection-appearance";
+import { mediaNoun } from "@/lib/media-types";
 
 import { revalidatePath } from "next/cache";
 import path from "node:path";
@@ -41,7 +42,7 @@ export async function duplicateMedia(name: string) {
     return withSiteLock(ws.site.id, async () => {
       const saved = await copyMedia(ws.site.id, ws.user.id, ws.dir, ws.config, name);
       if (saved.location === "repo") {
-        await commit(ws.dir, `Bild „${name}“ dupliziert`, { name: ws.user.name, email: ws.user.email }, [
+        await commit(ws.dir, `${mediaNoun(name)} „${name}“ dupliziert`, { name: ws.user.name, email: ws.user.email }, [
           path.posix.join(ws.config.media.dir, saved.name),
         ]);
       }
@@ -62,7 +63,7 @@ export async function deleteMedia(names: string[]) {
       if (inRepo.length > 0) {
         await commit(
           ws.dir,
-          inRepo.length === 1 ? `Bild „${inRepo[0]}“ gelöscht` : `${inRepo.length} Dateien gelöscht`,
+          inRepo.length === 1 ? `${mediaNoun(inRepo[0])} „${inRepo[0]}“ gelöscht` : `${inRepo.length} Dateien gelöscht`,
           { name: ws.user.name, email: ws.user.email },
           inRepo.map((n) => path.posix.join(ws.config.media.dir, n)),
         );

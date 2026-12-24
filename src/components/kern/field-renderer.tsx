@@ -3,7 +3,7 @@
 import { VariableMenu } from "./global-variable";
 import { useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Copy, GripVertical, Plus, Trash2 } from "lucide-react";
-import { ImageField } from "@/components/media/media-picker";
+import { ImageField, VideoField } from "@/components/media/media-picker";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Description, Field, Input, Label, Textarea } from "@/components/ui/field";
@@ -144,9 +144,11 @@ export function FieldInput({
       );
 
     case "image":
+    case "video": {
+      const MediaField = field.type === "video" ? VideoField : ImageField;
       return (
         <div className="flex flex-col gap-2">
-          <ImageField
+          <MediaField
             label={label}
             description={field.description}
             value={typeof value === "string" && value ? value : undefined}
@@ -155,6 +157,7 @@ export function FieldInput({
           <ErrorText error={error} />
         </div>
       );
+    }
 
     case "link":
       return (

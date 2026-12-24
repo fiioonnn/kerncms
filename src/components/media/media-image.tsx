@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FileText, Film, ImageOff } from "lucide-react";
+import { FileText, ImageOff } from "lucide-react";
 import { mediaSrc, useOptionalKern } from "@/components/kern/kern-provider";
+import { isVideoFile } from "@/lib/media-types";
 import { cn } from "@/lib/utils";
+import { VideoThumb } from "./video-thumb";
 
-/** Shows a stored media value (e.g. /media/brot.jpg) from the draft checkout. */
+/** Shows a stored media value (e.g. /media/brot.jpg) from the draft checkout; videos as a still picture. */
 export function MediaImage({
   value,
   alt = "",
@@ -38,11 +40,11 @@ export function MediaImage({
     }
   }, [src, value, onMissing]);
   const lower = value.toLowerCase();
-  if (lower.endsWith(".pdf") || lower.endsWith(".mp4")) {
-    const Icon = lower.endsWith(".pdf") ? FileText : Film;
+  if (isVideoFile(value)) return <VideoThumb src={src} label={alt} className={className} style={style} />;
+  if (lower.endsWith(".pdf")) {
     return (
       <div className={cn("flex items-center justify-center bg-subtle text-muted", className)} style={style}>
-        <Icon className="size-10" strokeWidth={1.5} />
+        <FileText className="size-10" strokeWidth={1.5} />
       </div>
     );
   }

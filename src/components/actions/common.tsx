@@ -122,7 +122,7 @@ export function UploadDialog({
   trigger,
   triggerClassName = buttonStyles(),
   onUploaded,
-  accept = "image/*,.pdf,.svg,.mp4",
+  accept = "image/*,.pdf,.svg,.mp4,.webm,.mov",
   folder,
 }: {
   trigger?: React.ReactNode;
@@ -177,7 +177,7 @@ export function UploadDialog({
       </DialogTrigger>
       <DialogContent
         title="Dateien hochladen"
-        description="Bilder, PDFs und SVGs bis 20 MB."
+        description="Bilder, PDFs und SVGs bis 20 MB, Videos (MP4, WebM, MOV) bis 100 MB."
         footer={
           <>
             <DialogClose className={buttonStyles({ variant: "secondary" })} disabled={uploading}>

@@ -8,7 +8,7 @@ import { formatBytes } from "@/components/actions/common";
 import { describeFile } from "@/components/actions/publish";
 import { useKern } from "@/components/kern/kern-provider";
 import { reloadMedia } from "@/components/kern/use-media";
-import { ImageEditor } from "@/components/media/image-editor";
+import { MediaEditor } from "@/components/media/media-editor";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/display";
@@ -16,11 +16,10 @@ import { Description, Field, Input, Label, Textarea } from "@/components/ui/fiel
 import { TagInput } from "@/components/ui/tag-input";
 import { toast } from "@/components/ui/toast";
 import type { MediaItem } from "@/lib/kern-types";
+import { isEditableMedia } from "@/lib/media-types";
 import { formatWhen } from "@/lib/admin-format";
 import { deleteMedia, saveMediaMeta } from "@/server/actions/media";
 import { MediaThumb } from "./media-library";
-
-const EDITABLE = /\.(jpe?g|png|webp|avif)$/i;
 
 export function MediaDetails({
   item,
@@ -46,6 +45,8 @@ export function MediaDetails({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pending, startTransition] = useTransition();
   const isImage = item.type.startsWith("image/");
+  const isVideo = item.type.startsWith("video/");
+  const captionLabel = isVideo ? "Beschriftung" : "Bildunterschrift";
   const dirty =
     alt !== item.alt || caption !== item.caption || tags.join("|") !== item.tags.join("|");
 
@@ -74,7 +75,7 @@ export function MediaDetails({
     });
   }
 
-  const inEditor = canEdit && EDITABLE.test(item.name);
+  const inEditor = canEdit && isEditableMedia(item.name);
   function resetDetails() {
     setAlt(item.alt);
     setCaption(item.caption);
@@ -124,10 +125,10 @@ export function MediaDetails({
           <Field>
             <Label>Alternativtext</Label>
             <Input value={alt} onChange={(e) => setAlt(e.target.value)} disabled={!canEdit} />
-            <Description>Beschreibt das Bild für Screenreader und Suchmaschinen.</Description>
+            <Description>Beschreibt {isVideo ? "das Video" : "das Bild"} für Screenreader und Suchmaschinen.</Description>
           </Field>
           <Field>
-            <Label>Bildunterschrift</Label>
+            <Label>{captionLabel}</Label>
             <Textarea rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} disabled={!canEdit} />
           </Field>
           <TagInput key={tagVersion} label="Schlagwörter" defaultValue={tags} suggestions={tagSuggestions} onValueChange={setTags} />
@@ -136,7 +137,7 @@ export function MediaDetails({
         <dl className="space-y-2 text-sm [overflow-wrap:anywhere]">
           <div><dt className="text-muted">Dateityp</dt><dd>{item.type}</dd></div>
           {item.alt && <div><dt className="text-muted">Alternativtext</dt><dd>{item.alt}</dd></div>}
-          {item.caption && <div><dt className="text-muted">Bildunterschrift</dt><dd>{item.caption}</dd></div>}
+          {item.caption && <div><dt className="text-muted">{captionLabel}</dt><dd>{item.caption}</dd></div>}
           {item.tags.length > 0 && (
             <div>
               <dt className="text-muted">Schlagwörter</dt>
@@ -189,7 +190,7 @@ export function MediaDetails({
   return (
     <>
       {inEditor ? (
-        <ImageEditor
+        <MediaEditor
           item={item}
           open={open}
           onOpenChange={onOpenChange}
@@ -215,7 +216,9 @@ export function MediaDetails({
           >
             <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
               <div className="flex min-w-0 justify-center self-start overflow-hidden rounded-xl border border-border bg-subtle">
-                {!isImage ? (
+                {isVideo ? (
+                  <video src={item.src} aria-label={alt || item.name} controls playsInline preload="metadata" className="max-h-[52vh] w-full bg-black" />
+                ) : !isImage ? (
                   <MediaThumb item={item} className="aspect-[4/3] w-full" />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element -- original media preview

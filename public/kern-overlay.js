@@ -20,7 +20,7 @@
 
   const ACCENT = "#2f5bea";
   /** Types the editor can show in its panel; anything else (lists, list items) is a container. */
-  const LEAF = new Set(["text", "email", "textarea", "inline", "richtext", "number", "boolean", "select", "date", "image", "link", "tags"]);
+  const LEAF = new Set(["text", "email", "textarea", "inline", "richtext", "number", "boolean", "select", "date", "image", "video", "link", "tags"]);
   /** Edited right here in the page (only while INLINE_EDITING is on). */
   const INLINE = new Set(["text", "textarea", "inline"]);
   /**
@@ -527,6 +527,9 @@
       if (el.tagName === "IMG") {
         if (value) el.src = value;
         el.removeAttribute("srcset");
+      } else if (el.tagName === "VIDEO") {
+        // Takes precedence over <source> children.
+        if (value) el.src = value;
       } else if (msg.html) el.innerHTML = value;
       else if (typeOf(block, msg.field) === "textarea") patchMultiline(el, value);
       else el.textContent = value;

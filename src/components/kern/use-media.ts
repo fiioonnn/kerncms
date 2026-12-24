@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import type { MediaFolder } from "@/lib/collection-appearance";
 import type { MediaItem } from "@/lib/kern-types";
+import type { VideoEdit } from "@/server/video";
 import { useOptionalKern } from "./kern-provider";
 
 /* Tiny shared store for the media list: one fetch, shared by picker, library and fields. */
@@ -98,4 +99,34 @@ export async function uploadMedia(files: File[], folder?: string) {
   if (!data.ok) throw new Error(data.error ?? "Hochladen fehlgeschlagen.");
   await reloadMedia();
   return data.names ?? [];
+}
+
+/** Renders and saves a video edit; `onProgress` gets values from 0 to 1. Returns the stored name. */
+export async function saveVideoEdit(name: string, edit: VideoEdit, { signal, onProgress }: { signal: AbortSignal; onProgress: (progress: number) => void }) {
+  const res = await fetch("/api/media/edit-video", {
+    method: "POST",
+    body: JSON.stringify({ name, edit }),
+    headers: { "Content-Type": "application/json", "x-kern-site": activeSite ?? "" },
+    signal,
+  });
+  const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const lines = (rest + value).split("\n");
+    rest = lines.pop() ?? "";
+    for (const line of lines) {
+      const event = JSON.parse(line) as { progress?: number; ok?: boolean; name?: string; error?: string };
+      if (event.progress !== undefined) onProgress(event.progress);
+      if (event.ok && event.name) return event.name;
+      if (event.ok === false) throw new Error(event.error);
+    }
+  }
+  // A refused request answers with a single object and no line break.
+  let error: string | undefined;
+  try {
+    error = (JSON.parse(rest) as { error?: string }).error;
+  } catch {}
+  throw new Error(error ?? "Die Verbindung wurde unterbrochen.");
 }

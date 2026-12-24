@@ -25,7 +25,7 @@ function display(value: unknown, field?: FieldDef) {
   if (typeof value === "boolean") return value ? "Ja" : "Nein";
   if (field?.type === "tags" && Array.isArray(value)) return value.join(", ") || "Leer";
   if (typeof value === "object") return JSON.stringify(value, null, 2);
-  if (field && field.type !== "image") return formatFieldValue(field, value) || String(value);
+  if (field && field.type !== "image" && field.type !== "video") return formatFieldValue(field, value) || String(value);
   return String(value);
 }
 

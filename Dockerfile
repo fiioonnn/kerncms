@@ -20,8 +20,8 @@ FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 \
     KERN_DATA_DIR=/data/kern COREPACK_HOME=/data/corepack
-# The CMS works on git checkouts of the sites and runs their previews and builds with pnpm.
-RUN apk add --no-cache git openssh-client \
+# The CMS works on git checkouts of the sites and runs their previews and builds with pnpm. ffmpeg edits videos.
+RUN apk add --no-cache git openssh-client ffmpeg \
     && corepack enable \
     && addgroup -S nodejs && adduser -S nextjs -G nodejs \
     && mkdir -p /data/kern /data/corepack && chown -R nextjs:nodejs /data

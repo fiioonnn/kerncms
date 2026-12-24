@@ -27,7 +27,7 @@ const same = (a: EntryValues, b: EntryValues) => JSON.stringify(a) === JSON.stri
 
 const tabStyle = "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted hover:bg-subtle focus-visible:outline-accent focus-visible:-outline-offset-2 aria-pressed:bg-accent-soft aria-pressed:text-accent data-[current=true]:bg-accent-soft data-[current=true]:text-accent @min-[72rem]:px-4 @min-[60rem]:px-3";
 
-const isSideField = (field: FieldDef) => field.type === "image" || field.type === "boolean";
+const isSideField = (field: FieldDef) => field.type === "image" || field.type === "video" || field.type === "boolean";
 const isShort = (field: FieldDef) => ["text", "number", "email", "date", "select"].includes(field.type);
 const isPostal = (field: FieldDef) => /\b(plz|postleitzahl|zip|postalcode)\b/i.test(field.label + " " + field.name);
 

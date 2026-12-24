@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, use, useEffect, useId, useState, type ReactNode } from "react";
-import { AlignLeft, CalendarDays, Eye, ChevronDown, ChevronsUpDown, FileText, Hash, ImageIcon, Layers, Link2, List, Mail, SlidersHorizontal, Tags, Type, TypeOutline } from "lucide-react";
+import { AlignLeft, CalendarDays, Eye, ChevronDown, ChevronsUpDown, FileText, Film, Hash, ImageIcon, Layers, Link2, List, Mail, SlidersHorizontal, Tags, Type, TypeOutline } from "lucide-react";
 import type { FieldType } from "@/lib/kern-types";
 
 export const PreviewVisibility = createContext<((id: string, target: string, update: (outside: boolean) => void) => () => void) | null>(null);
@@ -9,7 +9,7 @@ export const PreviewVisibility = createContext<((id: string, target: string, upd
 const fieldIcons = {
   text: Type, email: Mail, textarea: AlignLeft, inline: TypeOutline,
   richtext: FileText, number: Hash, boolean: SlidersHorizontal, select: ChevronsUpDown,
-  date: CalendarDays, image: ImageIcon, link: Link2, tags: Tags, list: List, blocks: Layers,
+  date: CalendarDays, image: ImageIcon, video: Film, link: Link2, tags: Tags, list: List, blocks: Layers,
 } satisfies Record<FieldType, typeof Type>;
 
 const key = "kern-editor-multiple-sections";

@@ -11,6 +11,7 @@ export type FieldType =
   | "select"
   | "date"
   | "image"
+  | "video"
   | "link"
   | "tags"
   | "list"

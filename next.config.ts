@@ -17,6 +17,8 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     serverActions: { bodySizeLimit: "4mb" },
+    // Uploads pass the proxy, which cuts off bodies above this size (videos: 100 MB plus form data).
+    proxyClientMaxBodySize: "105mb",
   },
   turbopack: {
     rules: {

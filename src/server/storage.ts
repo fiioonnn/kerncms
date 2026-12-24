@@ -18,6 +18,8 @@ export type RemoteStore = {
   url(name: string): string;
   put(name: string, body: Buffer, contentType: string): Promise<void>;
   get(name: string): Promise<Buffer>;
+  /** Streams a file, or the part a Range header asks for (contentRange is set then). */
+  open(name: string, range?: string): Promise<{ body: ReadableStream; length?: number; contentRange?: string }>;
   /** Deletes by object key (as stored in media_cleanup). */
   deleteKey(key: string): Promise<void>;
   /** Every object below the store's prefix; names are relative to it and may contain "/". */
@@ -55,6 +57,11 @@ function bucketStore(location: RemoteStore["location"], client: S3Client, bucket
     async get(name) {
       const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: keyOf(name) }));
       return bodyToBuffer(out.Body);
+    },
+    async open(name, range) {
+      const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: keyOf(name), Range: range }));
+      if (!out.Body) throw new Error("Datei ist leer.");
+      return { body: out.Body.transformToWebStream(), length: out.ContentLength, contentRange: out.ContentRange };
     },
     async deleteKey(key) {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));

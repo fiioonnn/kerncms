@@ -22,6 +22,7 @@ function groupTitle(group: FieldDef[]) {
   const s = stem(group[0].name).toLowerCase();
   if (group.length === 1) return group[0].label;
   if (group.some((f) => f.type === "image") || /^(image|bild|foto|photo)$/.test(s)) return "Bild";
+  if (group.some((f) => f.type === "video")) return "Video";
   if (group.some((f) => f.type === "link")) return /^(button|cta)$/.test(s) ? "Button" : "Link";
   return group[0].label;
 }

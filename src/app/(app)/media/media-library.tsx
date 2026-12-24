@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Check, CheckSquare, Cloud, Copy, Download, FileText, Film, FolderInput, FolderOpen, FolderPlus, ImageIcon, Link2, EllipsisVertical, Search, Settings, SlidersHorizontal, Trash2, UploadCloud, X } from "lucide-react";
+import { Check, CheckSquare, Cloud, Copy, Download, FileText, FolderInput, FolderOpen, FolderPlus, ImageIcon, Link2, EllipsisVertical, Search, Settings, SlidersHorizontal, Trash2, UploadCloud, X } from "lucide-react";
 import { formatBytes, UploadDialog } from "@/components/actions/common";
 import { useCan } from "@/components/kern/kern-provider";
 import { reloadMedia, uploadMedia, useMedia, useMediaFolders } from "@/components/kern/use-media";
+import { VideoThumb } from "@/components/media/video-thumb";
 import { TopbarTitle } from "@/components/layout/topbar-slot";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button, buttonStyles } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { FolderAppearance } from "@/lib/collection-appearance";
 import type { MediaItem } from "@/lib/kern-types";
+import { isEditableMedia, isVideoFile } from "@/lib/media-types";
 import { cn } from "@/lib/utils";
 import { createMediaFolder, deleteMedia, deleteMediaFolder, duplicateMedia, moveMediaToFolder, renameMediaFolder } from "@/server/actions/media";
 import { downloadUrl, downloadZip } from "./media-download";
@@ -50,11 +52,11 @@ function matchesType(item: MediaItem, filter: string) {
 
 /** Thumbnail for any media file; images use the cache-busted src from the list. */
 export function MediaThumb({ item, className }: { item: MediaItem; className?: string }) {
-  if (item.type === "application/pdf" || item.type.startsWith("video/")) {
-    const Icon = item.type.startsWith("video/") ? Film : FileText;
+  if (item.type.startsWith("video/")) return <VideoThumb src={item.src} label={item.alt} className={className} />;
+  if (item.type === "application/pdf") {
     return (
       <div className={cn("flex items-center justify-center bg-subtle text-muted", className)}>
-        <Icon className="size-10" strokeWidth={1.5} />
+        <FileText className="size-10" strokeWidth={1.5} />
       </div>
     );
   }
@@ -607,7 +609,7 @@ export function MediaLibrary() {
             <EmptyState
               icon={ImageIcon}
               title="Noch keine Medien"
-              description={canUpload ? "Ziehe Bilder einfach auf diese Seite oder lade sie über den Button hoch." : "Hier erscheinen Bilder, sobald jemand welche hochlädt."}
+              description={canUpload ? "Ziehe Bilder und Videos einfach auf diese Seite oder lade sie über den Button hoch." : "Hier erscheinen Bilder und Videos, sobald jemand welche hochlädt."}
               action={canUpload && <UploadDialog />}
             />
           ) : (
@@ -830,8 +832,6 @@ export function MediaLibrary() {
   );
 }
 
-const EDITABLE = /\.(jpe?g|png|webp|avif)$/i;
-
 /** Entries of a file's menu (right-click and the ⋯ button). */
 function MediaActions({
   item,
@@ -857,9 +857,9 @@ function MediaActions({
   const canDelete = useCan("media.delete");
   return (
     <>
-      {canEdit && EDITABLE.test(item.name) && (
+      {canEdit && isEditableMedia(item.name) && (
         <MenuItem icon={SlidersHorizontal} onClick={onEdit}>
-          Bild bearbeiten
+          {isVideoFile(item.name) ? "Video bearbeiten" : "Bild bearbeiten"}
         </MenuItem>
       )}
       {canUpload && (

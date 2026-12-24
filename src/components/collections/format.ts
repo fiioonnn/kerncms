@@ -106,6 +106,7 @@ export function formatFieldValue(field: FieldDef | undefined, value: unknown): s
     case "list":
       return Array.isArray(value) ? (value.length === 1 ? "1 Eintrag" : `${value.length} Einträge`) : "";
     case "image":
+    case "video":
       return typeof value === "string" ? (value.split("/").pop() ?? value) : "";
     case "link": {
       const link = value as { type?: string; path?: string; url?: string };

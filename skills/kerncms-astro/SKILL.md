@@ -58,6 +58,9 @@ existing site's config and content before changing it.
 - **Images**: values are either `/media/x.jpg` (repository) or a full URL (kerncms or S3 storage).
   Render with a plain `<img src={value}>` or allow the storage domains in `image.domains` when using
   `astro:assets`. Always render `alt` from a companion field (`imageAlt`).
+- **Videos** use `type: video` (never `image`). Put `src` and the `data-kern-field` marker on the `<video>`
+  element itself, not on a `<source>` child, so the preview can swap the file. Background videos need
+  `muted autoplay loop playsinline`; all others need `controls`.
 - **`inline` fields** contain sanitized HTML (`<span class="mark-…">`, `<br>`): render with `set:html`
   and define every mark class from `marks:` in CSS (also for dark sections).
 - **`richtext` fields** and Markdown bodies: render with `set:html` / `<Content />` inside a prose

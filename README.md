@@ -9,6 +9,8 @@ cp .env.example .env
 pnpm install
 ```
 
+Editing videos and converting `.mov` uploads needs `ffmpeg` (with `ffprobe`) in the `PATH`, e.g. `brew install ffmpeg`. The Docker image includes it.
+
 ## Development
 
 ```bash

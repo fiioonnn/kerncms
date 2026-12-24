@@ -96,6 +96,7 @@ Felder sind immer ein Objekt `name → Definition`. Die Reihenfolge im YAML ist 
 | `select`   | string                              | `options: [{ label, value }]` |
 | `date`     | string `YYYY-MM-DD`                 | |
 | `image`    | string: `/media/x.jpg` (im Repository) oder eine volle URL (kerncms- oder S3-Speicher) | siehe „Medien-Speicher“ |
+| `video`    | string wie bei `image`, Datei ist `.mp4` oder `.webm` | |
 | `link`     | `{ "type": "page", "path": "/kontakt" }` oder `{ "type": "external", "url": "https://…", "newTab": true }` | |
 | `tags`     | string[]                            | |
 | `list`     | Array von Objekten                  | `fields: {…}`, `itemLabel: <feldname>` |
@@ -136,6 +137,7 @@ Jedes Element, das ein Feld direkt anzeigt, bekommt den Feldpfad relativ zum Blo
 <h1 data-kern-field="headline">…</h1>
 <p data-kern-field="tiles.0.title">…</p>
 <img data-kern-field="image" src="…">
+<video data-kern-field="video" src="…" muted autoplay loop playsinline></video>
 ```
 
 Globals, die im Layout erscheinen, verwenden `data-kern-global="site#phone"` (Datei-Schlüssel # Feldpfad).
@@ -204,7 +206,7 @@ Wo neue Uploads landen, stellt man in den Website-Einstellungen unter „Medien�
   `KERN_PUBLIC_URL` muss dafür öffentlich erreichbar sein.
 - **Eigener S3-Speicher**: Bucket des Kunden (R2, AWS, Hetzner, MinIO …), Wert `<öffentliche Adresse>/<ordner>/x.jpg`.
 
-Die Website muss daher beide Formen ausgeben können: `<img src={block.image}>` funktioniert für beide.
+Die Website muss daher beide Formen ausgeben können: `<img src={block.image}>` funktioniert für beide, ebenso `<video src={block.video}>`.
 Wer `astro:assets` nutzt, muss die Domains unter `image.domains` erlauben.
 
 „Medien verschieben“ kopiert Dateien in einen anderen Speicher, schreibt alle Verweise in Seiten, Einträgen und
